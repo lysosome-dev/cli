@@ -18,8 +18,10 @@ use super::{worktree_remove_argv, ActionKind, Guard, Plan, PlanItem};
 use crate::git::{Git, REPO_ENV_VARS};
 use crate::model::Status;
 use crate::projects::OwnMtimes;
+use crate::sessions::LiveSessions;
 use crate::worktree::discover;
 use crate::worktree::gh::Gh;
+use crate::worktree::NestedWorktree;
 
 /// Message (prefix) of items not acted on because of an interrupt.
 pub const INTERRUPTED: &str = "not attempted: interrupted";
@@ -286,12 +288,17 @@ pub struct Executor<'a> {
     /// `gh` to re-verify worktrees planned because their PR was
     /// squash-merged. `None` (the default): such worktrees are skipped.
     pub gh: Option<Gh>,
+    /// Folders where agent sessions are recorded, read again before each
+    /// worktree or project item: one running in it keeps it. Defaults to
+    /// [`LiveSessions::default_dirs`] of `home`.
+    pub session_dirs: Vec<PathBuf>,
 }
 
 impl<'a> Executor<'a> {
     pub fn new(trasher: &'a dyn Trasher, home: PathBuf, log: Option<&'a ActionLog>) -> Self {
         Executor {
             trasher,
+            session_dirs: LiveSessions::default_dirs(&home),
             home,
             dormant_after_days: crate::worktree::DEFAULT_DORMANT_DAYS,
             command_timeout: DEFAULT_COMMAND_TIMEOUT,
@@ -354,6 +361,7 @@ impl<'a> Executor<'a> {
                         now: SystemTime::now(),
                         path_env: self.path_env.as_ref(),
                         gh: self.gh.as_ref(),
+                        session_dirs: &self.session_dirs,
                     };
                     let mut r = self.one(&ctx, item, plan.permanent);
                     // Ctrl-C can kill a re-check's git process; a skip then
@@ -409,6 +417,7 @@ impl<'a> Executor<'a> {
                 main_repo,
                 gitdir,
                 squash_pr,
+                nested,
             } => {
                 if item.action != ActionKind::WorktreeRemove {
                     return Err("internal: unexpected action for a worktree".into());
@@ -434,7 +443,10 @@ impl<'a> Executor<'a> {
                 {
                     return Err("changed since scan: it belongs to a different repository".into());
                 }
-                self.remove_worktree(ctx, main_repo, path, item.size_bytes, permanent)
+                if nested.is_empty() {
+                    return self.remove_worktree(ctx, main_repo, path, item.size_bytes, permanent);
+                }
+                self.remove_with_nested(ctx, main_repo, path, nested, permanent)
             }
             Guard::WorktreeArtifact { worktree, gitdir } => {
                 recheck::protected(path, ctx.home)?;
@@ -636,6 +648,115 @@ impl<'a> Executor<'a> {
             }
         }
         Ok(keep)
+    }
+
+    /// A worktree holding other linked worktrees (a multi-repo workspace):
+    /// every nested one is re-checked like a worktree of its own, the outer
+    /// folder is inspected around them, then the nested ones are removed
+    /// through their own repositories (deepest first) and the outer one last.
+    fn remove_with_nested(
+        &self,
+        ctx: &Ctx<'_>,
+        main_repo: &Path,
+        path: &Path,
+        nested: &[NestedWorktree],
+        permanent: bool,
+    ) -> Result<ItemResult, String> {
+        let rel = |p: &Path| p.strip_prefix(path).unwrap_or(p).display().to_string();
+        for n in nested {
+            if !n.path.starts_with(path) || n.path == path {
+                return Err("internal: a nested worktree is not inside it".into());
+            }
+            recheck::protected(&n.path, ctx.home)?;
+            let now = recheck::worktree(ctx, &n.path, &n.gitdir, true).map_err(|e| {
+                format!(
+                    "kept the worktree: nested worktree {} changed: {e}",
+                    rel(&n.path)
+                )
+            })?;
+            if now.status != Status::Removable {
+                let why = now
+                    .unverified
+                    .unwrap_or_else(|| changed(now.status, &now.reason));
+                return Err(format!(
+                    "kept the worktree: nested worktree {}: {why}",
+                    rel(&n.path)
+                ));
+            }
+            if !now
+                .main_repo
+                .as_deref()
+                .is_some_and(|m| discover::same_path(m, &n.main_repo))
+            {
+                return Err(format!(
+                    "kept the worktree: nested worktree {} belongs to a different repository",
+                    rel(&n.path)
+                ));
+            }
+        }
+        // Nothing else in the outer folder may be a checkout, a mount or
+        // unreadable, before anything is removed.
+        let skip: Vec<PathBuf> = nested.iter().map(|n| n.path.clone()).collect();
+        recheck::inspect_worktree_except(path, &skip)
+            .map_err(|e| format!("kept the worktree: {e}"))?;
+        if self.stop.is_some_and(|s| s.load(Ordering::SeqCst)) {
+            return Err(INTERRUPTED.into());
+        }
+        let mut freed = 0u64;
+        let mut trashed_bytes = 0u64;
+        let mut trashed = Vec::new();
+        let mut done = Vec::new();
+        for n in nested {
+            // Already gone with a deeper one's removal? Nothing to do.
+            if fs::symlink_metadata(&n.path).is_err() {
+                continue;
+            }
+            let r = self.remove_worktree(ctx, &n.main_repo, &n.path, 0, permanent)?;
+            freed += r.freed_bytes;
+            trashed_bytes += r.trashed_bytes;
+            trashed.extend(r.trashed);
+            if r.outcome != Outcome::Done {
+                let mut f = ItemResult::fail(
+                    r.destination,
+                    format!(
+                        "kept the worktree: nested worktree {}: {}{}",
+                        rel(&n.path),
+                        r.message,
+                        if done.is_empty() {
+                            String::new()
+                        } else {
+                            format!(" (already removed: {})", done.join(", "))
+                        }
+                    ),
+                );
+                f.freed_bytes = freed;
+                f.trashed_bytes = trashed_bytes;
+                return Ok(f.with_trashed(trashed));
+            }
+            done.push(rel(&n.path));
+        }
+        let mut r = self.remove_worktree(ctx, main_repo, path, 0, permanent)?;
+        r.freed_bytes += freed;
+        r.trashed_bytes += trashed_bytes;
+        trashed.append(&mut r.trashed);
+        r.trashed = trashed;
+        r.message = format!(
+            "{}; first removed {} nested {} through {} ({})",
+            r.message,
+            done.len(),
+            if done.len() == 1 {
+                "worktree"
+            } else {
+                "worktrees"
+            },
+            if done.len() == 1 {
+                "its repository"
+            } else {
+                "their repositories"
+            },
+            done.join(", ")
+        );
+        Ok(r)
     }
 
     fn remove_worktree(

@@ -54,6 +54,8 @@ impl<'a> ScanContext<'a> {
                 opts.max_depth = self.max_depth;
                 opts.now = self.now;
                 opts.github = self.github;
+                opts.live_sessions =
+                    worktree::LiveSessions::load(&worktree::LiveSessions::default_dirs(&self.home));
                 projects::scan(&opts, self.progress)
                     .map(Arc::new)
                     .map_err(Arc::new)

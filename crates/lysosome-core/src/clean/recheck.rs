@@ -13,6 +13,7 @@ use crate::artifacts;
 use crate::git::Git;
 use crate::model::Status;
 use crate::projects::{self, OwnMtimes};
+use crate::sessions::{LiveSession, LiveSessions};
 use crate::size::Sizer;
 use crate::worktree::analyze::{self, RepoCache};
 use crate::worktree::classify::{classify, commit_safety_only};
@@ -34,6 +35,8 @@ pub(crate) struct Ctx<'a> {
     /// `gh` for re-verifying squash merges; `None` when unavailable or
     /// turned off (such items are then skipped).
     pub gh: Option<&'a Gh>,
+    /// Where agent sessions are recorded ([`LiveSessions::default_dirs`]).
+    pub session_dirs: &'a [PathBuf],
 }
 
 impl Ctx<'_> {
@@ -96,6 +99,7 @@ pub(crate) fn inspect_tree(dir: &Path, refuse_git: bool) -> Result<u64, String> 
         } else {
             GitPolicy::Allow
         },
+        &[],
     )
 }
 
@@ -103,7 +107,14 @@ pub(crate) fn inspect_tree(dir: &Path, refuse_git: bool) -> Result<u64, String> 
 /// `.git` file is expected; any other `.git` (a submodule, a clone inside an
 /// ignored folder) is refused, since `git worktree remove` would delete it.
 pub(crate) fn inspect_worktree(dir: &Path) -> Result<u64, String> {
-    walk_checked(dir, GitPolicy::RefuseBelowRoot)
+    walk_checked(dir, GitPolicy::RefuseBelowRoot, &[])
+}
+
+/// [`inspect_worktree`] that leaves out the folders in `nested` (linked
+/// worktrees inside it that are checked and removed on their own first).
+/// Returns the bytes outside them.
+pub(crate) fn inspect_worktree_except(dir: &Path, nested: &[PathBuf]) -> Result<u64, String> {
+    walk_checked(dir, GitPolicy::RefuseBelowRoot, nested)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -113,7 +124,7 @@ enum GitPolicy {
     RefuseBelowRoot,
 }
 
-fn walk_checked(dir: &Path, git: GitPolicy) -> Result<u64, String> {
+fn walk_checked(dir: &Path, git: GitPolicy, skip: &[PathBuf]) -> Result<u64, String> {
     use std::os::unix::fs::MetadataExt;
     let root = fs::symlink_metadata(dir).map_err(|e| format!("cannot inspect it: {e}"))?;
     let dev = root.dev();
@@ -138,6 +149,9 @@ fn walk_checked(dir: &Path, git: GitPolicy) -> Result<u64, String> {
         for e in rd {
             let e = e.map_err(|e| format!("part of it can't be read ({}: {e})", d.display()))?;
             let p = e.path();
+            if skip.contains(&p) {
+                continue;
+            }
             let refuse = match git {
                 GitPolicy::Allow => false,
                 GitPolicy::Refuse => true,
@@ -322,6 +336,15 @@ pub(crate) fn worktree(
     if !pre.gitdir_exists {
         return Err("its git metadata is gone (orphan)".into());
     }
+    // A running agent session in it wins over every other rule.
+    if let Some(s) = live_session(ctx, path) {
+        return Ok(WorktreeNow {
+            status: Status::Active,
+            reason: s.reason(),
+            main_repo: pre.main_repo,
+            unverified: None,
+        });
+    }
     let git = ctx.git()?;
     let a = analyze::analyze(git, &RepoCache::default(), &cand, &pre, ctx.now);
     let (status, reason) = classify(&a.facts, ctx.dormant_after_days);
@@ -384,8 +407,16 @@ pub(crate) fn still_ignored(ctx: &Ctx<'_>, repo_dir: &Path, path: &Path) -> Resu
     Ok(())
 }
 
+/// A running agent session in `dir` (or below it), read fresh.
+pub(crate) fn live_session(ctx: &Ctx<'_>, dir: &Path) -> Option<LiveSession> {
+    LiveSessions::load(ctx.session_dirs).inside(dir).cloned()
+}
+
 /// Main-repo status with the scan's rules, right now.
 pub(crate) fn repo_status(ctx: &Ctx<'_>, repo: &Path) -> Result<(Status, String), String> {
+    if let Some(s) = live_session(ctx, repo) {
+        return Ok((Status::Active, s.reason()));
+    }
     Ok(projects::repo_status(
         ctx.git()?,
         repo,

@@ -26,6 +26,7 @@ pub mod model;
 pub mod progress;
 pub mod projects;
 pub(crate) mod rfc3339;
+pub mod sessions;
 pub mod size;
 pub mod system;
 pub mod walk;

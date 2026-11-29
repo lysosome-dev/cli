@@ -1368,3 +1368,117 @@ fn piped_clean_yes_has_no_app_hint() {
     assert!(text.contains("Reclaimed"), "{text}");
     assert!(!text.contains(APP_HINT), "{text}");
 }
+
+/// Write a Claude Code session record (`~/.claude/sessions/<pid>.json`).
+fn session_record(fx: &Fixture, pid: u32, cwd: &Path) {
+    let dir = fx.dest.join("home/.claude/sessions");
+    fs::create_dir_all(&dir).unwrap();
+    let body = serde_json::json!({"pid": pid, "cwd": cwd, "kind": "interactive", "status": "idle"});
+    fs::write(dir.join(format!("{pid}.json")), body.to_string()).unwrap();
+}
+
+/// Regression (2026-11-29): `clean --worktrees --days 3` removed two clean,
+/// pushed worktrees whose Claude Code sessions had been idle for 5 days but
+/// were still running. A live session's folder is ACTIVE at any age.
+#[test]
+fn worktrees_with_a_running_agent_session_are_never_removed() {
+    let fx = Fixture::new("make_worktrees.sh");
+    let merged = fx.p("code/app-merged");
+    let mut session = Command::new("sleep").arg("300").spawn().unwrap();
+    session_record(&fx, session.id(), &merged.join("node_modules"));
+    // A record whose process is gone protects nothing.
+    session_record(&fx, 0x7fff_fff0, &fx.p("code/app-pushed"));
+
+    let out = fx.ok(&["worktrees", &fx.s("code"), "--json"]);
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let f = report["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["path"] == fx.s("code/app-merged"))
+        .unwrap();
+    assert_eq!(f["status"], "ACTIVE", "{f:#}");
+    let reason = f["reason"].as_str().unwrap();
+    assert!(reason.contains("Claude Code session (pid"), "{reason}");
+    assert_eq!(f["details"]["live_session"]["pid"], session.id());
+
+    let out = fx.ok(&[
+        "clean",
+        &fx.s("code"),
+        "--worktrees",
+        "--days",
+        "3",
+        "--yes",
+        "--json",
+    ]);
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    validate(&doc);
+    assert!(item_by_path(&doc, &merged).is_none(), "{doc:#}");
+    assert!(merged.is_dir());
+    let pushed = item_by_path(&doc, &fx.p("code/app-pushed")).unwrap();
+    assert_eq!(pushed["status"], "REMOVABLE", "dead session: planned");
+
+    // Once the session has ended, the worktree goes.
+    session.kill().unwrap();
+    session.wait().unwrap();
+    fx.ok(&["clean", &fx.s("code"), "--worktrees", "--yes", "--json"]);
+    assert!(!merged.exists());
+}
+
+#[test]
+fn workspace_worktrees_go_with_their_nested_sub_repo_worktrees() {
+    let fx = Fixture::new("make_workspace.sh");
+    let done = fx.p("code/ws/.claude/worktrees/done");
+    let busy = fx.p("code/ws/.claude/worktrees/busy");
+
+    let out = fx.ok(&["worktrees", &fx.s("code"), "--json"]);
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let find = |p: &Path| {
+        report["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["path"] == p.to_string_lossy().as_ref())
+            .unwrap_or_else(|| panic!("{} not found: {report:#}", p.display()))
+            .clone()
+    };
+    let d = find(&done);
+    assert_eq!(d["status"], "REMOVABLE", "{d:#}");
+    assert_eq!(
+        d["details"]["nested_worktrees"][0]["path"],
+        done.join("cli").to_string_lossy().as_ref()
+    );
+    let b = find(&busy);
+    assert_eq!(b["status"], "REVIEW", "{b:#}");
+    assert_eq!(b["reason"], "holds worktree cli, which is REVIEW");
+
+    let out = fx.ok(&["clean", &fx.s("code"), "--worktrees", "--yes", "--json"]);
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    validate(&doc);
+    let item = item_by_path(&doc, &done).unwrap_or_else(|| panic!("{doc:#}"));
+    assert_eq!(item["result"]["outcome"], "done", "{item:#}");
+    assert!(
+        item["result"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("first removed 1 nested worktree"),
+        "{item:#}"
+    );
+    assert_eq!(
+        doc["items"].as_array().unwrap().len(),
+        1,
+        "the nested one is part of its parent: {doc:#}"
+    );
+    assert!(!done.exists());
+    // Each repository forgot its worktree; the branches are kept.
+    assert!(!fx.p("code/ws/.git/worktrees/done").exists());
+    assert!(!fx.p("code/ws/cli/.git/worktrees/done").exists());
+    assert!(fx
+        .git("code/ws/cli", &["branch", "--list", "done"])
+        .contains("done"));
+    // The busy workspace and its local work are untouched.
+    assert_eq!(
+        fs::read_to_string(busy.join("cli/notes.txt")).unwrap(),
+        "wip\n"
+    );
+}

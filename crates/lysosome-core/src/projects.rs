@@ -719,7 +719,9 @@ fn analyze_repos(
                 })
                 .collect();
             let (idle_days, last_activity) = idle(r.activity_secs, opts.now);
-            let (status, reason) = if r.status_failed {
+            let (status, reason) = if let Some(s) = opts.live_sessions.inside(&r.repo) {
+                (Status::Active, s.reason())
+            } else if r.status_failed {
                 (Status::Review, "could not read git status".to_string())
             } else {
                 classify(idle_days, opts.dormant_after_days)

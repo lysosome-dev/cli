@@ -21,15 +21,28 @@ pub struct Facts {
     pub unpushed: Option<u64>,
 }
 
+/// A worktree whose work is merged is done with, whatever the dormancy
+/// threshold, once it has been left alone this many whole days.
+pub const MERGED_MIN_IDLE_DAYS: i64 = 1;
+
 /// Classify a worktree whose gitdir exists. Returns the status and a
 /// human-readable reason (empty for `ACTIVE`).
 ///
 /// Order matters and mirrors the prototype: activity first, then lock, then
 /// dirtiness, then commit safety. Anything uncertain lands in `REVIEW`.
+///
+/// One addition to the prototype: a worktree younger than the threshold is
+/// still `REMOVABLE` when it is clean, unlocked, merged into the default
+/// branch and idle at least [`MERGED_MIN_IDLE_DAYS`]. The dormancy threshold
+/// only protects unmerged work. (A live agent session in the folder is
+/// checked by the caller first and always wins: `ACTIVE`.)
 pub fn classify(f: &Facts, dormant_after_days: u64) -> (Status, String) {
     let threshold = i64::try_from(dormant_after_days).unwrap_or(i64::MAX);
     let dormant = matches!(f.idle_days, Some(d) if d >= threshold);
     if !dormant {
+        if let Some(base) = f.merged_into.as_ref().filter(|_| settled_clean(f)) {
+            return (Status::Removable, format!("clean, merged into {base}"));
+        }
         return (Status::Active, String::new());
     }
     if f.locked {
@@ -71,17 +84,29 @@ pub fn classify(f: &Facts, dormant_after_days: u64) -> (Status, String) {
     (Status::Removable, reason)
 }
 
-/// `REVIEW` *only* because of commit safety: dormant, unlocked, `git status`
-/// read and clean, but HEAD is neither merged nor fully pushed. These are
-/// the worktrees a squash-merged PR can vouch for (see `worktree::gh`).
-pub fn commit_safety_only(f: &Facts, dormant_after_days: u64) -> bool {
-    classify(f, dormant_after_days).0 == Status::Review
+/// Idle at least [`MERGED_MIN_IDLE_DAYS`], unlocked, `git status` read and
+/// clean: nothing but its commits could still matter.
+fn settled_clean(f: &Facts) -> bool {
+    matches!(f.idle_days, Some(d) if d >= MERGED_MIN_IDLE_DAYS)
         && !f.locked
         && f.status_ok
         && f.changed == 0
         && f.untracked == 0
-        && f.merged_into.is_none()
-        && f.unpushed != Some(0)
+}
+
+/// Not `REMOVABLE` *only* because nothing vouches for its commits: unlocked,
+/// `git status` read and clean, HEAD not merged into the default branch, and
+/// either dormant (`REVIEW`, not fully pushed) or younger than the threshold
+/// but idle at least [`MERGED_MIN_IDLE_DAYS`] (`ACTIVE`: merged work isn't
+/// held by the threshold). These are the worktrees a squash-merged PR can
+/// vouch for (see `worktree::gh`).
+pub fn commit_safety_only(f: &Facts, dormant_after_days: u64) -> bool {
+    let unvouched = match classify(f, dormant_after_days).0 {
+        Status::Review => f.unpushed != Some(0),
+        Status::Active => true,
+        _ => false,
+    };
+    unvouched && settled_clean(f) && f.merged_into.is_none()
 }
 
 /// Reason used for orphans (gitdir missing).
@@ -102,6 +127,33 @@ mod tests {
             has_remote: true,
             unpushed: Some(0),
             ..Facts::default()
+        }
+    }
+
+    #[test]
+    fn merged_work_is_removable_at_any_age_after_a_day() {
+        let mut f = dormant_clean();
+        f.merged_into = Some("origin/main".into());
+        f.idle_days = Some(1);
+        assert_eq!(
+            classify(&f, 30),
+            (Status::Removable, "clean, merged into origin/main".into())
+        );
+        f.idle_days = Some(0);
+        assert_eq!(classify(&f, 30).0, Status::Active, "used today");
+        f.idle_days = None;
+        assert_eq!(classify(&f, 30).0, Status::Active, "age unknown");
+        for spoil in [
+            |f: &mut Facts| f.locked = true,
+            |f: &mut Facts| f.status_ok = false,
+            |f: &mut Facts| f.changed = 1,
+            |f: &mut Facts| f.untracked = 1,
+            |f: &mut Facts| f.merged_into = None,
+        ] {
+            let mut g = f.clone();
+            g.idle_days = Some(3);
+            spoil(&mut g);
+            assert_eq!(classify(&g, 30).0, Status::Active, "{g:?}");
         }
     }
 
@@ -159,7 +211,7 @@ mod tests {
             |f: &mut Facts| f.status_ok = false,
             |f: &mut Facts| f.changed = 1,
             |f: &mut Facts| f.untracked = 1,
-            |f: &mut Facts| f.idle_days = Some(1),
+            |f: &mut Facts| f.idle_days = Some(0),
             |f: &mut Facts| f.merged_into = Some("main".into()),
         ] {
             let mut g = f.clone();
@@ -170,6 +222,11 @@ mod tests {
             !commit_safety_only(&dormant_clean(), 30),
             "REMOVABLE already"
         );
+        let mut young = dormant_clean();
+        young.idle_days = Some(2);
+        assert!(commit_safety_only(&young, 30), "ACTIVE, pushed, not merged");
+        young.idle_days = Some(0);
+        assert!(!commit_safety_only(&young, 30), "used today");
     }
 
     #[test]

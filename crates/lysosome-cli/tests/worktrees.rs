@@ -424,15 +424,24 @@ fn days_window_and_profile_flag() {
         "--profile",
     ]);
     let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let mut merged_bytes = 0;
     for f in report["findings"].as_array().unwrap() {
-        let want = if f["path"].as_str().unwrap().ends_with("doomed-wt") {
+        let path = f["path"].as_str().unwrap();
+        // Merged work isn't held by the dormancy threshold: only unmerged
+        // worktrees are ACTIVE with a huge --days.
+        let want = if path.ends_with("doomed-wt") {
             "ORPHAN"
+        } else if path.ends_with("app-merged") || path.ends_with("app-outside") {
+            merged_bytes += f["size_bytes"].as_u64().unwrap();
+            assert_eq!(f["reason"], "clean, merged into origin/main", "{path}");
+            "REMOVABLE"
         } else {
             "ACTIVE"
         };
-        assert_eq!(f["status"], want, "{}", f["path"]);
+        assert_eq!(f["status"], want, "{path}");
     }
-    assert_eq!(report["summary"]["reclaimable_bytes"], 0);
+    assert!(merged_bytes > 0);
+    assert_eq!(report["summary"]["reclaimable_bytes"], merged_bytes);
     let err = String::from_utf8(out.stderr).unwrap();
     for phase in ["walk", "git", "size"] {
         assert!(err.contains(phase), "profile missing {phase}: {err}");

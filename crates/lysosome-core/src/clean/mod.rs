@@ -140,6 +140,9 @@ pub(crate) enum Guard {
         main_repo: PathBuf,
         gitdir: PathBuf,
         squash_pr: Option<u64>,
+        /// Linked worktrees inside it (deepest first), each re-checked and
+        /// removed through its own repository before this one.
+        nested: Vec<crate::worktree::NestedWorktree>,
     },
     /// An ignored artifact folder inside a dormant (REMOVABLE or REVIEW)
     /// worktree.
@@ -451,6 +454,7 @@ fn item_for(
                         .get("merged_pr")
                         .and_then(|p| p.get("number"))
                         .and_then(|n| n.as_u64()),
+                    nested: nested_worktrees(f)?,
                 },
             );
             item.command = worktree_remove_argv(&main_repo, &f.path);
@@ -639,6 +643,31 @@ pub fn targets(i: &PlanItem) -> Vec<&PathBuf> {
         ActionKind::Trash | ActionKind::Delete => i.paths.iter().collect(),
         ActionKind::Command => Vec::new(),
     }
+}
+
+/// `details.nested_worktrees` of a worktree finding. `None` (not planned)
+/// when an entry is malformed or not strictly inside the worktree.
+fn nested_worktrees(f: &Finding) -> Option<Vec<crate::worktree::NestedWorktree>> {
+    let Some(list) = f.details.get("nested_worktrees") else {
+        return Some(Vec::new());
+    };
+    let abs = |v: &serde_json::Value, k: &str| {
+        v.get(k)
+            .and_then(|s| s.as_str())
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+    };
+    list.as_array()?
+        .iter()
+        .map(|n| {
+            let path = abs(n, "path").filter(|p| p != &f.path && p.starts_with(&f.path))?;
+            Some(crate::worktree::NestedWorktree {
+                path,
+                gitdir: abs(n, "gitdir")?,
+                main_repo: abs(n, "main_repo")?,
+            })
+        })
+        .collect()
 }
 
 fn detail_path(f: &Finding, key: &str) -> Option<PathBuf> {

@@ -258,6 +258,34 @@
           "description": "Bytes in git-ignored build/dependency folders inside the worktree (included in size_bytes).",
           "$ref": "#/$defs/bytes"
         },
+        "live_session": {
+          "description": "A running coding-agent session whose working folder is this worktree or inside it (Claude Code records sessions in ~/.claude/sessions/<pid>.json; the process must be alive). Such a worktree is always ACTIVE. null otherwise. Added after 0.4.1; may be absent in older output.",
+          "oneOf": [
+            {
+              "type": "object",
+              "required": ["agent", "pid", "cwd"],
+              "properties": {
+                "agent": { "type": "string", "minLength": 1 },
+                "pid": { "type": "integer", "minimum": 2 },
+                "cwd": { "$ref": "#/$defs/path" }
+              }
+            },
+            { "type": "null" }
+          ]
+        },
+        "nested_worktrees": {
+          "description": "Linked worktrees (of other repositories) inside this one, e.g. per-sub-repo worktrees of a multi-repo workspace, deepest first. Listed only when this worktree is REMOVABLE, which requires every nested one to be REMOVABLE too (otherwise it is REVIEW: \"holds worktree <path>, which is <STATUS>\"). `clean` re-checks each and removes it through its own repository before this one. Added after 0.4.1; may be absent in older output.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["path", "gitdir", "main_repo"],
+            "properties": {
+              "path": { "$ref": "#/$defs/path" },
+              "gitdir": { "$ref": "#/$defs/path" },
+              "main_repo": { "$ref": "#/$defs/path" }
+            }
+          }
+        },
         "merged_pr": {
           "description": "The merged GitHub pull request whose last commit (headRefOid) is exactly this worktree's HEAD, found with `gh` (installed and signed in; skipped with --no-gh / --offline). Set only when that made the worktree REMOVABLE (reason \"clean, squash-merged in PR #N\"); null otherwise. Added in 0.3.0; may be absent in older output.",
           "oneOf": [

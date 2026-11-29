@@ -42,7 +42,8 @@ use crate::progress::{Phase, Progress};
 use crate::size::{Sizer, Split};
 use crate::walk::WalkStats;
 
-pub use classify::{classify, commit_safety_only, Facts, ORPHAN_REASON};
+pub use crate::sessions::{LiveSession, LiveSessions};
+pub use classify::{classify, commit_safety_only, Facts, MERGED_MIN_IDLE_DAYS, ORPHAN_REASON};
 pub use gh::{Gh, MergedPr};
 
 /// Default idle days before a worktree counts as dormant.
@@ -67,6 +68,10 @@ pub struct ScanOptions {
     /// in the library (no network unless asked); the CLI turns it on unless
     /// `--no-gh` / `--offline`.
     pub github: bool,
+    /// Running agent sessions: a worktree one works in is `ACTIVE`, however
+    /// long it has been idle. [`ScanOptions::new`] reads the current user's
+    /// (see [`LiveSessions::default_dirs_from_env`]).
+    pub live_sessions: LiveSessions,
 }
 
 impl ScanOptions {
@@ -79,8 +84,19 @@ impl ScanOptions {
             git_timeout: DEFAULT_TIMEOUT,
             git_concurrency: None,
             github: false,
+            live_sessions: LiveSessions::load(&LiveSessions::default_dirs_from_env()),
         }
     }
+}
+
+/// A linked worktree inside another one (e.g. per-sub-repo worktrees of a
+/// multi-repo workspace). Removing the outer one first removes these
+/// through their own repositories.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NestedWorktree {
+    pub path: PathBuf,
+    pub gitdir: PathBuf,
+    pub main_repo: PathBuf,
 }
 
 /// A git-ignored artifact folder inside a worktree.
@@ -117,7 +133,12 @@ pub struct Worktree {
     /// The merged PR whose head is this worktree's HEAD, when GitHub made it
     /// `REMOVABLE` (see [`gh`]).
     pub merged_pr: Option<MergedPr>,
-    /// `REVIEW` only because of commit safety (a PR lookup candidate).
+    /// A running agent session working in it (it is then `ACTIVE`).
+    pub live_session: Option<LiveSession>,
+    /// Linked worktrees inside it, all `REMOVABLE` when it is (deepest
+    /// first); `clean` removes them before it.
+    pub nested: Vec<NestedWorktree>,
+    /// Not `REMOVABLE` only because of commit safety (a PR lookup candidate).
     pub(crate) squash_candidate: bool,
 }
 
@@ -170,6 +191,12 @@ impl Worktree {
                 "gitdir": lossy(&self.gitdir),
                 "artifact_bytes": self.artifact_bytes,
                 "merged_pr": self.merged_pr,
+                "live_session": self.live_session,
+                "nested_worktrees": self.nested.iter().map(|n| json!({
+                    "path": lossy(&n.path),
+                    "gitdir": lossy(&n.gitdir),
+                    "main_repo": lossy(&n.main_repo),
+                })).collect::<Vec<_>>(),
                 "artifacts": self.artifacts.iter().map(|a| json!({
                     "path": lossy(&a.path),
                     "size_bytes": a.size_bytes,
@@ -456,6 +483,7 @@ pub(crate) fn analyze_found(
         })
     });
     progress.finish(Phase::IgnoreCheck);
+    resolve_nesting(&mut worktrees);
 
     WorktreeScan {
         roots,
@@ -501,6 +529,8 @@ fn build_worktree(
         artifact_bytes: 0,
         artifacts: Vec::new(),
         merged_pr: None,
+        live_session: None,
+        nested: Vec::new(),
         squash_candidate: false,
     };
     if !pre.gitdir_exists {
@@ -521,7 +551,68 @@ fn build_worktree(
     wt.unpushed = a.facts.unpushed;
     wt.main_repo = pre.main_repo.clone();
     wt.locked = pre.locked;
+    // A running agent session in it wins over every other rule.
+    if let Some(s) = opts.live_sessions.inside(&c.path) {
+        wt.status = Status::Active;
+        wt.reason = s.reason();
+        wt.squash_candidate = false;
+        wt.live_session = Some(s.clone());
+    }
     wt
+}
+
+/// A worktree holding other linked worktrees (a multi-repo workspace) can
+/// only go when every one of them can: otherwise it becomes `REVIEW`. When
+/// all can, they are recorded in [`Worktree::nested`] (deepest first) so
+/// `clean` removes them through their own repositories first.
+pub(crate) fn resolve_nesting(wts: &mut [Worktree]) {
+    // Deepest first, so an inner verdict is final before its parent's.
+    let mut order: Vec<usize> = (0..wts.len()).collect();
+    order.sort_by_key(|i| std::cmp::Reverse(wts[*i].path.components().count()));
+    for &i in &order {
+        let inside: Vec<usize> = (0..wts.len())
+            .filter(|j| *j != i && wts[*j].path.starts_with(&wts[i].path))
+            .collect();
+        if inside.is_empty() {
+            continue;
+        }
+        let mut nested = Vec::new();
+        let mut blocker = None;
+        for &j in &inside {
+            let n = &wts[j];
+            match (n.status, n.main_repo.as_ref()) {
+                (Status::Removable, Some(main)) => nested.push(NestedWorktree {
+                    path: n.path.clone(),
+                    gitdir: n.gitdir.clone(),
+                    main_repo: main.clone(),
+                }),
+                _ => {
+                    blocker.get_or_insert(j);
+                }
+            }
+        }
+        nested.sort_by_key(|n| std::cmp::Reverse(n.path.components().count()));
+        let w = &mut wts[i];
+        if w.status != Status::Removable {
+            continue;
+        }
+        if let Some(j) = blocker {
+            let (path, status) = (wts[j].path.clone(), wts[j].status);
+            let w = &mut wts[i];
+            let rel = path.strip_prefix(&w.path).unwrap_or(&path).display();
+            w.status = Status::Review;
+            w.reason = format!("holds worktree {rel}, which is {}", status.as_str());
+            w.merged_pr = None;
+        } else {
+            let n = nested.len();
+            w.reason = format!(
+                "{}; holds {n} removable nested worktree{}",
+                w.reason,
+                if n == 1 { "" } else { "s" }
+            );
+            w.nested = nested;
+        }
+    }
 }
 
 /// Ask GitHub about every squash-merge candidate (when `gh` is installed and
@@ -554,12 +645,16 @@ fn apply_github(git: &Git, wts: &mut [Worktree]) -> u64 {
 
 /// Reclassify one squash-merge candidate from GitHub's answer.
 pub(crate) fn apply_verdict(w: &mut Worktree, v: gh::Verdict) {
-    if !w.squash_candidate || w.status != Status::Review {
+    if !w.squash_candidate || !matches!(w.status, Status::Review | Status::Active) {
         return;
     }
     let Some(reason) = v.reason() else {
         return;
     };
+    // A young worktree stays plain ACTIVE unless its PR was merged.
+    if w.status == Status::Active && !matches!(v, gh::Verdict::SquashMerged(_)) {
+        return;
+    }
     if let gh::Verdict::SquashMerged(pr) = v {
         w.status = Status::Removable;
         w.merged_pr = Some(pr);
