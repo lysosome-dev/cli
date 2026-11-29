@@ -100,6 +100,9 @@ pub fn run(cmd: &ScanCmdArgs, global: &GlobalArgs) -> Result<String> {
         eprint!("{}", render_profile(&run, &warn));
     }
 
+    if args.summary {
+        return crate::summary::output(&run.report, args, global, &shortener);
+    }
     if args.json {
         let mut s = serde_json::to_string_pretty(&run.report)?;
         s.push('\n');

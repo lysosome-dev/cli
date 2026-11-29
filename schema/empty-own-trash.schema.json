@@ -1,0 +1,77 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/lysosome-dev/cli/schema/empty-own-trash.schema.json",
+  "title": "lysosome clean --empty-own-trash",
+  "description": "Output of `lysosome clean --empty-own-trash --json`: the entries lysosome itself moved to the Trash (from its action log) that are still there. Without --yes nothing is deleted (mode dry_run); with --yes each item is re-checked and deleted permanently (mode execute). Nothing else in the Trash is listed or touched. Consumers must ignore unknown properties.",
+  "type": "object",
+  "required": ["schema_version", "tool_version", "kind", "mode", "log_path", "items", "refused", "summary"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "tool_version": { "type": "string", "minLength": 1 },
+    "kind": { "const": "empty_own_trash" },
+    "mode": { "enum": ["dry_run", "execute"] },
+    "log_path": { "description": "The action log read (and, with --yes, appended to).", "type": "string" },
+    "items": {
+      "description": "Entries still in the Trash where lysosome put them.",
+      "type": "array",
+      "items": {
+        "allOf": [
+          { "$ref": "#/$defs/entry" },
+          {
+            "type": "object",
+            "required": ["result"],
+            "properties": {
+              "result": {
+                "description": "null in a dry run.",
+                "oneOf": [
+                  { "type": "null" },
+                  {
+                    "type": "object",
+                    "required": ["outcome", "freed_bytes", "message"],
+                    "properties": {
+                      "outcome": { "enum": ["done", "failed"] },
+                      "freed_bytes": { "type": "integer", "minimum": 0 },
+                      "message": { "type": "string" }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      }
+    },
+    "refused": {
+      "description": "Logged Trash entries that are there but can't be shown to be lysosome's (renamed, a symlink, not in a Trash folder): never deleted.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/entry" }
+    },
+    "summary": {
+      "type": "object",
+      "required": ["ready_items", "ready_bytes", "gone", "refused", "done", "failed", "freed_bytes"],
+      "properties": {
+        "ready_items": { "type": "integer", "minimum": 0 },
+        "ready_bytes": { "type": "integer", "minimum": 0 },
+        "gone": { "description": "Logged entries no longer in the Trash (emptied or put back).", "type": "integer", "minimum": 0 },
+        "refused": { "type": "integer", "minimum": 0 },
+        "done": { "type": "integer", "minimum": 0 },
+        "failed": { "type": "integer", "minimum": 0 },
+        "freed_bytes": { "type": "integer", "minimum": 0 }
+      }
+    }
+  },
+  "$defs": {
+    "entry": {
+      "type": "object",
+      "required": ["original", "location", "trashed_at", "size_bytes", "state"],
+      "properties": {
+        "original": { "description": "Where it was before the Trash.", "type": "string" },
+        "location": { "description": "Where it is in the Trash.", "type": "string" },
+        "trashed_at": { "oneOf": [{ "type": "string" }, { "type": "null" }] },
+        "size_bytes": { "type": "integer", "minimum": 0 },
+        "state": { "enum": ["ready", "gone", "refused"] },
+        "reason": { "type": "string" }
+      }
+    }
+  }
+}

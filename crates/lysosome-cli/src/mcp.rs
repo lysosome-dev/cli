@@ -12,6 +12,9 @@ use std::io::{BufRead, Write};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
 use std::process::ExitCode;
+use std::sync::atomic::Ordering;
+use std::sync::{mpsc, Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use clap::{Args, Parser};
 use serde_json::{json, Map, Value};
@@ -26,9 +29,15 @@ lysosome finds disk that dev tools and coding agents leave behind (dormant git \
 worktrees, git-ignored build output of idle projects, package caches, AI models, \
 Docker, Xcode) and labels every item by safety tier. scan, worktrees and caches \
 are read-only. clean is a dry run unless you pass confirm: true together with the \
-exact item ids (from a scan or a clean dry run) in only. Files go to the Trash, \
+exact item ids (from a scan or a clean dry run) in only, or with the plan token a \
+clean dry run returns (plan_token) in plan, which cleans exactly that dry run's items. \
+For a quick overview pass summary: true to scan or worktrees (totals plus the top items). \
+A confirmed clean that takes longer than about 90 seconds keeps running in the background \
+and returns {\"status\": \"running\", \"job\": ...}: call clean_status with that job until \
+it returns the result. Files go to the Trash, \
 which frees no disk until it is emptied: a clean result's summary.trashed_bytes \
-says how much is still there, so tell the user to empty the Trash. Every item is re-checked right before acting, and REVIEW items are never cleaned. \
+says how much is still there, so tell the user to empty the Trash (`lysosome clean \
+--empty-own-trash --yes` in a terminal deletes only what lysosome put there). Every item is re-checked right before acting, and REVIEW items are never cleaned. \
 Pass roots to keep scans fast; without roots the whole home folder is walked.";
 
 #[derive(Debug, Clone, Args)]
@@ -213,6 +222,14 @@ fn tools() -> Value {
         "all".into(),
         json!({ "type": "boolean", "description": "Also list ACTIVE items." }),
     );
+    scan.insert(
+        "summary".into(),
+        json!({ "type": "boolean", "description": "Return only totals by status, category and kind plus the top biggest items, not every finding. Much smaller; use it first on big folders." }),
+    );
+    scan.insert(
+        "top".into(),
+        json!({ "type": "integer", "minimum": 0, "description": "With summary: how many of the biggest items to list (default 30)." }),
+    );
     let wt = scan.clone();
     scan.insert(
         "no_system".into(),
@@ -263,8 +280,17 @@ fn tools() -> Value {
         json!({ "type": "array", "items": { "type": "string" }, "description": "Item ids (<kind>:<path>) or, for a dry run, globs. Required with confirm, and then only exact ids." }),
     );
     clean.insert(
+        "plan".into(),
+        json!({ "type": "string", "description": "A dry run's plan_token. With confirm: clean exactly that dry run's items (the dry run's options are reused; pass no other arguments). Tokens expire after an hour and work once." }),
+    );
+    clean.insert(
         "confirm".into(),
-        json!({ "type": "boolean", "description": "Actually clean the items in only. Without it nothing is changed and the plan is returned. Ask the user first, and repeat the dry run's other arguments." }),
+        json!({ "type": "boolean", "description": "Actually clean the items in only (or in plan). Without it nothing is changed and the plan is returned, with a plan_token. Ask the user first; with only, repeat the dry run's other arguments." }),
+    );
+    let mut status = Map::new();
+    status.insert(
+        "job".into(),
+        json!({ "type": "string", "description": "The job a confirmed clean returned while still running." }),
     );
 
     json!([
@@ -288,7 +314,7 @@ fn tools() -> Value {
         },
         {
             "name": "clean",
-            "description": "Clean up safely. Without confirm it is a dry run that returns the plan (schema/clean.schema.json) and changes nothing. With confirm: true and exact item ids in only, it cleans just those items (pass the same roots, days, depth, tier and scope as the dry run, because the items are found again): each is re-checked first, files go to the Trash, dirty, unpushed or REVIEW items are never touched. Show the plan to the user and get their OK before confirming.",
+            "description": "Clean up safely. Without confirm it is a dry run that returns the plan (schema/clean.schema.json) and a plan_token, and changes nothing. With confirm: true and plan: <plan_token>, it cleans exactly the dry run's items; with confirm: true and exact item ids in only, just those items (then pass the same roots, days, depth, tier and scope as the dry run, because the items are found again). Each is re-checked first, files go to the Trash, dirty, unpushed or REVIEW items are never touched. Show the plan to the user and get their OK before confirming. A long clean returns {status: running, job} and continues in the background; poll clean_status.",
             "inputSchema": object(clean),
             "annotations": {
                 "title": "Clean up reclaimable disk",
@@ -297,6 +323,12 @@ fn tools() -> Value {
                 "idempotentHint": false,
                 "openWorldHint": true
             },
+        },
+        {
+            "name": "clean_status",
+            "description": "Wait (up to about 90 seconds) for a confirmed clean that is still running in the background, then return its result (the same document a finished clean returns) or its progress ({status: running, done, total, freed_bytes}) if it is still going. Call again until it returns the result.",
+            "inputSchema": object(status),
+            "annotations": read_only("Check a running clean", false),
         }
     ])
 }
@@ -326,6 +358,17 @@ fn call(params: &Value) -> Result<Value, (i64, String)> {
         Some(Value::Object(m)) => m,
         Some(_) => return Err((-32602, "arguments must be an object".into())),
     };
+    if name == "clean_status" {
+        if let Some(k) = args.keys().find(|k| k.as_str() != "job") {
+            return Ok(tool_error(
+                "usage",
+                format!("clean_status has no argument `{k}`"),
+                "see the tool's inputSchema in tools/list",
+            ));
+        }
+        let job = args.get("job").and_then(Value::as_str);
+        return Ok(wait_job(job, true));
+    }
     let argv = match name {
         "scan" | "worktrees" | "caches" | "clean" => match build_argv(name, args) {
             Ok(v) => v,
@@ -339,12 +382,144 @@ fn call(params: &Value) -> Result<Value, (i64, String)> {
         },
         _ => return Err((-32602, format!("unknown tool: {name}"))),
     };
-    Ok(run_argv(argv))
+    if name == "clean" && flag(args, "confirm").unwrap_or(false) {
+        return Ok(start_clean(argv));
+    }
+    Ok(run_argv(argv, None))
 }
 
-/// Parse like the command line, then run the command's own code.
-fn run_argv(argv: Vec<OsString>) -> Value {
-    let cli = match Cli::try_parse_from(argv) {
+// ------------------------------------------------------------------ jobs
+//
+// A confirmed clean can take minutes (git worktree remove, cache commands),
+// longer than MCP clients wait for a tool call. It runs on its own thread;
+// the call waits up to `wait()` for it and otherwise returns the job's
+// progress. `clean_status` waits again. One clean at a time.
+
+struct Job {
+    id: String,
+    progress: Arc<clean::JobProgress>,
+    rx: mpsc::Receiver<Value>,
+    /// The finished result, when it arrived but wasn't returned yet.
+    result: Option<Value>,
+    started: Instant,
+}
+
+static JOB: Mutex<Option<Job>> = Mutex::new(None);
+
+/// How long one call waits for a running clean (`LYSOSOME_MCP_WAIT_SECS`,
+/// default 90 s: under the usual 120 s client timeout).
+fn wait() -> Duration {
+    Duration::from_secs(
+        std::env::var("LYSOSOME_MCP_WAIT_SECS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(90),
+    )
+}
+
+fn job_slot() -> std::sync::MutexGuard<'static, Option<Job>> {
+    JOB.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn start_clean(argv: Vec<OsString>) -> Value {
+    {
+        let mut slot = job_slot();
+        if let Some(j) = slot.as_mut() {
+            if j.result.is_none() {
+                if let Ok(v) = j.rx.try_recv() {
+                    j.result = Some(v);
+                }
+            }
+            let what = if j.result.is_some() {
+                "has finished, but its result wasn't collected yet"
+            } else {
+                "is still running"
+            };
+            return tool_error(
+                "busy",
+                format!("clean job {} {what}; one clean runs at a time", j.id),
+                &format!("call clean_status with {{\"job\": \"{}\"}} first", j.id),
+            );
+        }
+        let progress = Arc::new(clean::JobProgress::default());
+        let (tx, rx) = mpsc::channel();
+        let p = Arc::clone(&progress);
+        let started = Instant::now();
+        let id = format!(
+            "clean-{:x}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_millis())
+        );
+        std::thread::spawn(move || {
+            let _ = tx.send(run_argv(argv, Some(p)));
+        });
+        *slot = Some(Job {
+            id: id.clone(),
+            progress,
+            rx,
+            result: None,
+            started,
+        });
+    }
+    wait_job(None, false)
+}
+
+/// Wait for the running clean (`id`, if given, must be it).
+fn wait_job(id: Option<&str>, poll: bool) -> Value {
+    let Some(mut job) = job_slot().take() else {
+        return tool_error(
+            "no_job",
+            "no clean is running".into(),
+            "a confirmed clean that finished returned its result already; see the action log for past cleans",
+        );
+    };
+    if let Some(id) = id {
+        if id != job.id {
+            let msg = format!("no clean job {id}; the running one is {}", job.id);
+            *job_slot() = Some(job);
+            return tool_error("unknown_job", msg, "pass the job the clean returned");
+        }
+    }
+    if let Some(v) = job.result.take() {
+        return v;
+    }
+    // clean_status always waits a little, so polling makes progress.
+    let limit = if poll {
+        wait().max(Duration::from_secs(1))
+    } else {
+        wait()
+    };
+    match job.rx.recv_timeout(limit) {
+        Ok(v) => v,
+        Err(mpsc::RecvTimeoutError::Timeout) => {
+            let p = &job.progress;
+            let status = json!({
+                "status": "running",
+                "job": job.id,
+                "done": p.done.load(Ordering::SeqCst),
+                "total": p.total.load(Ordering::SeqCst),
+                "freed_bytes": p.freed_bytes.load(Ordering::SeqCst),
+                "trashed_bytes": p.trashed_bytes.load(Ordering::SeqCst),
+                "current": p.current.lock().map(|c| c.clone()).unwrap_or_default(),
+                "elapsed_secs": job.started.elapsed().as_secs(),
+                "next": format!("call clean_status with {{\"job\": \"{}\"}} to wait for the result", job.id),
+            });
+            *job_slot() = Some(job);
+            tool_result(status.to_string(), false)
+        }
+        Err(mpsc::RecvTimeoutError::Disconnected) => tool_error(
+            "internal",
+            "the clean job ended without a result".into(),
+            "check the action log for what was done, and please report it",
+        ),
+    }
+}
+
+/// Parse like the command line, then run the command's own code. `job`:
+/// live counters for a background clean.
+fn run_argv(argv: Vec<OsString>, job: Option<Arc<clean::JobProgress>>) -> Value {
+    let mut cli = match Cli::try_parse_from(argv) {
         Ok(c) => c,
         Err(e) => {
             let text = e.render().to_string();
@@ -356,6 +531,9 @@ fn run_argv(argv: Vec<OsString>) -> Value {
             );
         }
     };
+    if let (Some(Command::Clean(a)), Some(j)) = (&mut cli.command, job) {
+        a.job = Some(j);
+    }
     let ran = catch_unwind(AssertUnwindSafe(|| match &cli.command {
         Some(Command::Scan(a)) => scan::run(a, &cli.global).map(|t| (t, false)),
         Some(Command::Worktrees(a)) => worktrees::run(a, &cli.global).map(|t| (t, false)),
@@ -393,7 +571,7 @@ fn build_argv(tool: &str, args: &Map<String, Value>) -> Result<Vec<OsString>, St
         tool.into(),
         "--json".into(),
     ];
-    for key in ["days", "depth"] {
+    for key in ["days", "depth", "top"] {
         if let Some(x) = args.get(key) {
             let n = x
                 .as_u64()
@@ -410,6 +588,7 @@ fn build_argv(tool: &str, args: &Map<String, Value>) -> Result<Vec<OsString>, St
         "artifacts",
         "caches",
         "strip_artifacts",
+        "summary",
     ] {
         if flag(args, key)? {
             v.push(format!("--{}", key.replace('_', "-")));
@@ -427,7 +606,20 @@ fn build_argv(tool: &str, args: &Map<String, Value>) -> Result<Vec<OsString>, St
         v.push(format!("--category={c}"));
     }
     let only = strings(args, "only")?;
-    if flag(args, "confirm")? {
+    let plan = match args.get("plan") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(t)) if crate::plans::valid_token(t) => Some(t.clone()),
+        Some(_) => return Err("`plan` must be the plan_token of a clean dry run".into()),
+    };
+    if let Some(t) = &plan {
+        if !only.is_empty() {
+            return Err("pass either `plan` or `only`, not both".into());
+        }
+        if flag(args, "confirm")? {
+            v.push("--yes".into());
+        }
+        v.push(format!("--plan={t}"));
+    } else if flag(args, "confirm")? {
         if only.is_empty() {
             return Err("confirm needs the exact ids of the items to clean in `only`; run clean without confirm first to get the plan".into());
         }
@@ -440,6 +632,8 @@ fn build_argv(tool: &str, args: &Map<String, Value>) -> Result<Vec<OsString>, St
         // plan keeps just the items whose id is listed.
         v.push("--yes".into());
         v.push("--only-exact".into());
+    } else if tool == "clean" {
+        v.push("--plan-token".into());
     }
     for o in &only {
         v.push(format!("--only={o}"));

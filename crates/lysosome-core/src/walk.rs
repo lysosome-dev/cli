@@ -83,6 +83,11 @@ pub fn set_skip_paths(paths: &[PathBuf]) {
     let _ = SKIP_PATHS.set(paths);
 }
 
+/// The folders set by [`set_skip_paths`] (canonicalized), if any.
+pub fn skip_paths() -> Vec<PathBuf> {
+    SKIP_PATHS.get().cloned().unwrap_or_default()
+}
+
 /// Is `path` one of the `skip` folders or inside one? Callers that follow a
 /// pointer out of the walked tree (a worktree's `.git` file, a repo's
 /// worktree list) check this before reading anything there.

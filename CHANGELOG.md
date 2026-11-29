@@ -67,6 +67,24 @@ All notable changes to this project are documented here. The format follows
   with the space it holds beyond what `docker system df` says Docker uses
   (`details.image_bytes`, `details.docker_used_bytes`), so it never double
   counts the images listed above. lysosome never touches `Docker.raw`.
+- `scan --summary` and `worktrees --summary` (MCP: `summary: true`, `top`):
+  totals by status, category and kind plus the `--top` biggest items
+  instead of every finding (`schema/summary.schema.json`). A full scan of a
+  big folder was 2.5 MB of JSON, too much for an agent's context.
+- Plan tokens: `clean --plan-token` saves a dry run's exact items and
+  prints a token (`plan_token` in `--json`); `clean --plan <token> --yes`
+  cleans exactly those items, found again and re-checked, without retyping
+  ids. Tokens expire after an hour and work once. MCP dry runs always
+  return a `plan_token`, and `clean` takes `plan` with `confirm: true`.
+- MCP: a confirmed `clean` still running after about 90 seconds
+  (`LYSOSOME_MCP_WAIT_SECS`) continues in the background and returns
+  `{"status": "running", "job"}` with progress; the new `clean_status`
+  tool returns the result. Long cleans no longer hit the client's
+  120-second timeout.
+- `clean --empty-own-trash`: lists, and with `--yes` permanently deletes,
+  only the Trash entries lysosome itself moved there (from the action
+  log) that are still there; the rest of the Trash is never touched
+  (`schema/empty-own-trash.schema.json`).
 
 ### Fixed
 

@@ -150,7 +150,10 @@ fn handshake_lists_tools_and_negotiates_the_version() {
     assert_eq!(r[&2]["result"], json!({}));
     let tools = r[&3]["result"]["tools"].as_array().unwrap();
     let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
-    assert_eq!(names, ["scan", "worktrees", "caches", "clean"]);
+    assert_eq!(
+        names,
+        ["scan", "worktrees", "caches", "clean", "clean_status"]
+    );
     for t in tools {
         let destructive = t["name"] == "clean";
         assert_eq!(t["annotations"]["readOnlyHint"], !destructive, "{t}");
