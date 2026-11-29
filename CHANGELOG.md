@@ -9,6 +9,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `integrations/`: copy-paste recipes, each with a two-minute README. A
+  Claude Code `SessionEnd` hook removes a session's worktree once its PR is
+  merged. A launchd agent (macOS) or systemd user timer (Linux) runs the safe
+  tier hourly and warns when free space is low. MCP configs cover Claude Code,
+  Claude Desktop, Cursor and Codex. Every recipe goes through `lysosome clean`
+  and its re-checks.
 - `lysosome mcp`: a Model Context Protocol server on stdio, so Cursor, Codex,
   Claude Code and other agents can call `scan`, `worktrees`, `caches` and
   `clean` (#57). Results are the same versioned JSON as `--json`. `clean` is
