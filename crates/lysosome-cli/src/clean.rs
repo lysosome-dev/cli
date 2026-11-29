@@ -945,12 +945,22 @@ fn render_summary(
         } else {
             "the Trash"
         };
+        // Moving to the Trash frees nothing yet: say what is free now and
+        // what still needs the Trash emptied.
+        let in_trash: u64 = results.iter().map(|r| r.trashed_bytes).sum();
+        let now = freed.saturating_sub(in_trash);
         writeln!(
             o,
-            "  {}",
-            p.dim(format!(
-                "Trashed items are in {where_}; empty it to free the space."
-            ))
+            "  {} {} {}",
+            p.paint(human_bytes(now), Style::new().bold()),
+            p.dim("free now ·"),
+            p.paint(
+                format!(
+                    "{} in {where_}: empty it to free that space",
+                    human_bytes(in_trash)
+                ),
+                Style::new().yellow()
+            )
         )
         .ok();
     }
@@ -995,10 +1005,12 @@ fn json_doc(
         "summary": {
             "planned_items": plan.items.len(),
             "planned_bytes": plan.total_bytes,
+            "planned_bytes_is_upper_bound": plan.items.iter().any(|i| i.size_is_upper_bound),
             "done": count(Outcome::Done),
             "skipped": count(Outcome::Skipped),
             "failed": count(Outcome::Failed),
             "freed_bytes": results.map_or(0, |r| r.iter().map(|x| x.freed_bytes).sum::<u64>()),
+            "trashed_bytes": results.map_or(0, |r| r.iter().map(|x| x.trashed_bytes).sum::<u64>()),
         },
         "log_path": log_path.map(|p| p.to_string_lossy().into_owned()),
     });

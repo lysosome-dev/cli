@@ -442,6 +442,12 @@ fn artifacts_go_to_the_trash_and_permanent_deletes() {
     let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
     validate(&doc);
     assert_eq!(doc["summary"]["failed"], 0, "{doc:#}");
+    // Moved to the Trash: out of the way, but no disk space is free yet.
+    let freed = doc["summary"]["freed_bytes"].as_u64().unwrap();
+    assert!(freed > 0, "{doc:#}");
+    assert_eq!(doc["summary"]["trashed_bytes"], freed, "{doc:#}");
+    let r = &item_by_path(&doc, &rust_target).unwrap()["result"];
+    assert_eq!(r["trashed_bytes"], r["freed_bytes"], "{r:#}");
     assert!(!rust_target.exists() && !web_dist.exists());
     assert!(fx.trash().join("target").exists() || fx.trash().read_dir().unwrap().count() >= 2);
     assert!(web_nm.exists(), "regenerable_expensive needs --tier");
@@ -469,6 +475,8 @@ fn artifacts_go_to_the_trash_and_permanent_deletes() {
     let item = item_by_path(&doc, &web_nm).expect("node_modules planned");
     assert_eq!(item["action"], "delete");
     assert_eq!(item["result"]["destination"], "deleted permanently");
+    assert!(item["result"]["freed_bytes"].as_u64().unwrap() > 0);
+    assert_eq!(item["result"]["trashed_bytes"], 0, "deleted: free now");
     assert!(!web_nm.exists());
     assert!(venv.exists() && active_venv.exists());
     assert!(
@@ -1336,6 +1344,20 @@ fn app_hint_only_on_a_terminal_and_can_be_turned_off() {
     assert_eq!(status, 0, "{text}");
     assert!(text.contains("Reclaimed"), "{text}");
     assert_eq!(text.matches(APP_HINT).count(), 1, "{text}");
+}
+
+/// Trashed bytes aren't free disk yet: the summary says so, and how to fix it.
+#[test]
+fn human_summary_separates_free_now_from_the_trash() {
+    let fx = Fixture::new("make_projects.sh");
+    let out = fx.ok(&["clean", &fx.s("code"), "--artifacts", "--yes"]);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("Reclaimed"), "{text}");
+    assert!(text.contains("0 B free now"), "{text}");
+    assert!(
+        text.contains("in the LYSOSOME_TRASH_DIR folder: empty it to free that space"),
+        "{text}"
+    );
 }
 
 #[test]

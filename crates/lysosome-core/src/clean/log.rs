@@ -114,6 +114,7 @@ impl ActionLog {
             "paths": item.paths.iter().map(|p| p.to_string_lossy()).collect::<Vec<_>>(),
             "size_bytes": item.size_bytes,
             "freed_bytes": result.freed_bytes,
+            "trashed_bytes": result.trashed_bytes,
             "outcome": result.outcome,
             "destination": result.destination,
             "message": result.message,

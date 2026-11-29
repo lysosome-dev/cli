@@ -3,6 +3,7 @@
 //!
 //! Every function returns `Err(reason)` when the item must be skipped.
 
+use std::cell::RefCell;
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -11,7 +12,7 @@ use std::time::SystemTime;
 use crate::artifacts;
 use crate::git::Git;
 use crate::model::Status;
-use crate::projects;
+use crate::projects::{self, OwnMtimes};
 use crate::size::Sizer;
 use crate::worktree::analyze::{self, RepoCache};
 use crate::worktree::classify::{classify, commit_safety_only};
@@ -22,6 +23,8 @@ use super::process;
 
 /// Inputs every re-check needs.
 pub(crate) struct Ctx<'a> {
+    /// What this clean run changed itself (see [`OwnMtimes`]).
+    pub own: &'a RefCell<OwnMtimes>,
     /// `None` when git can't be run: every git-backed item is then skipped.
     pub git: Option<&'a Git>,
     pub home: &'a Path,
@@ -388,6 +391,7 @@ pub(crate) fn repo_status(ctx: &Ctx<'_>, repo: &Path) -> Result<(Status, String)
         repo,
         ctx.now,
         ctx.dormant_after_days,
+        &ctx.own.borrow(),
     ))
 }
 

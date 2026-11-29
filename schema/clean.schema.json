@@ -149,7 +149,14 @@
           "description": "done: removed / command succeeded. skipped: not touched because something changed since the scan (or it was already gone). failed: tried and failed.",
           "enum": ["done", "skipped", "failed"]
         },
-        "freed_bytes": { "$ref": "#/$defs/bytes" },
+        "freed_bytes": {
+          "description": "Bytes removed from where they were. Includes trashed_bytes: an item moved to the Trash is out of the way but still uses disk until the Trash is emptied.",
+          "$ref": "#/$defs/bytes"
+        },
+        "trashed_bytes": {
+          "description": "The part of freed_bytes that went to the Trash (or the LYSOSOME_TRASH_DIR folder) and still uses disk; freed_bytes - trashed_bytes is free now. Added after 0.4.1; consumers must tolerate its absence (older versions: treat a trash action's freed_bytes as trashed).",
+          "$ref": "#/$defs/bytes"
+        },
         "destination": {
           "description": "Where it went: Trash, a LYSOSOME_TRASH_DIR path, deleted permanently, git worktree remove, command.",
           "type": ["string", "null"]
@@ -195,10 +202,21 @@
       "properties": {
         "planned_items": { "type": "integer", "minimum": 0 },
         "planned_bytes": { "$ref": "#/$defs/bytes" },
+        "planned_bytes_is_upper_bound": {
+          "description": "true when some item's size is an upper bound (size_is_upper_bound, e.g. `pnpm store prune` frees only unreferenced packages), so planned_bytes means \"up to\". Added after 0.4.1; consumers must tolerate its absence.",
+          "type": "boolean"
+        },
         "done": { "type": "integer", "minimum": 0 },
         "skipped": { "type": "integer", "minimum": 0 },
         "failed": { "type": "integer", "minimum": 0 },
-        "freed_bytes": { "$ref": "#/$defs/bytes" }
+        "freed_bytes": {
+          "description": "Sum of the results' freed_bytes, including trashed_bytes.",
+          "$ref": "#/$defs/bytes"
+        },
+        "trashed_bytes": {
+          "description": "Sum of the results' trashed_bytes: still on disk until the Trash is emptied. Added after 0.4.1; consumers must tolerate its absence.",
+          "$ref": "#/$defs/bytes"
+        }
       }
     }
   }
