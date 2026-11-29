@@ -57,11 +57,11 @@ Claude Code, Cursor and parallel agents create git worktrees constantly, and not
 - **Scriptable.** A versioned `--json` contract for dashboards, CI and agents.
 - **Private.** No telemetry, no network code of its own (see the [FAQ](#faq)).
 
-## Desktop app (free beta)
+## Desktop app
 
 Prefer a window to a terminal? The lysosome desktop app for macOS and Linux puts the same engine in your menu bar: a disk gauge, dormant worktrees grouped by the agent that made them, and one-click cleanup with Undo. It drives this CLI under the hood, so every [safety rule](#safety-rules) below still applies.
 
-Download it free during the beta at **[lysosome.dev](https://lysosome.dev)**: [macOS (Apple silicon)](https://lysosome.dev/download/mac) · [macOS (Intel)](https://lysosome.dev/download/mac-intel) · [Linux .deb](https://lysosome.dev/download/linux-deb) · [Linux AppImage](https://lysosome.dev/download/linux-appimage) (x86_64).
+It starts with a 14-day free trial; this CLI stays free and open source. Download it at **[lysosome.dev](https://lysosome.dev)**: [macOS (Apple silicon)](https://lysosome.dev/download/mac) · [macOS (Intel)](https://lysosome.dev/download/mac-intel) · [Linux .deb](https://lysosome.dev/download/linux-deb) · [Linux AppImage](https://lysosome.dev/download/linux-appimage) (x86_64).
 
 After a `scan` or `clean` on a terminal, the CLI mentions the app in one dim line. It never appears in `--json`, `--progress json` or piped output; set `LYSOSOME_NO_HINTS=1` to hide it everywhere.
 
