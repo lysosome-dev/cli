@@ -37,6 +37,28 @@ impl ProcOutput {
             .unwrap_or_default();
         truncate(&line, 300)
     }
+
+    /// An error the program reported even though it exited 0: the first
+    /// line (stderr first) that starts like a tool's error message
+    /// (`Error:`, `error:`, `ERROR:`, `fatal:`, `npm ERR!`). Homebrew, for
+    /// one, prints `Error: …` for an untrusted tap and still exits 0.
+    pub fn reported_error(&self) -> Option<String> {
+        const MARKERS: [&str; 5] = ["Error:", "error:", "ERROR:", "fatal:", "npm ERR!"];
+        [&self.stderr, &self.stdout].into_iter().find_map(|b| {
+            String::from_utf8_lossy(b)
+                .lines()
+                .map(str::trim)
+                .find(|l| MARKERS.iter().any(|m| l.starts_with(m)))
+                .map(|l| truncate(l, 300))
+        })
+    }
+
+    /// Whether stdout or stderr mentions `needle`.
+    pub fn mentions(&self, needle: &str) -> bool {
+        [&self.stderr, &self.stdout]
+            .into_iter()
+            .any(|b| String::from_utf8_lossy(b).contains(needle))
+    }
 }
 
 pub(crate) fn truncate(s: &str, max: usize) -> String {

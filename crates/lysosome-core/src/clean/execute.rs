@@ -521,7 +521,10 @@ impl<'a> Executor<'a> {
                 }
                 Ok(self.dispose(ctx, item.action, &todo))
             }
-            Guard::Command { existing_path } => {
+            Guard::Command {
+                existing_path,
+                fallback,
+            } => {
                 if item.action != ActionKind::Command || item.command.is_empty() {
                     return Err("internal: unexpected action for a command".into());
                 }
@@ -530,7 +533,16 @@ impl<'a> Executor<'a> {
                         return Err("already gone".into());
                     }
                 }
-                let program = recheck::program(ctx, &item.command[0])?;
+                let program = match (recheck::program(ctx, &item.command[0]), fallback) {
+                    (Ok(p), _) => p,
+                    (Err(missing), Some(fb)) => {
+                        let Some(p) = existing_path else {
+                            return Err(missing);
+                        };
+                        return self.fallback_dispose(ctx, p, fb, &item.command[0]);
+                    }
+                    (Err(missing), None) => return Err(missing),
+                };
                 Ok(self.run_command(
                     &program,
                     &item.command,
@@ -539,6 +551,37 @@ impl<'a> Executor<'a> {
                 ))
             }
         }
+    }
+
+    /// The cache's tool is gone: trash (or, with `--permanent`, delete) the
+    /// cache folder itself, with the same re-checks as any planned path.
+    fn fallback_dispose(
+        &self,
+        ctx: &Ctx<'_>,
+        path: &Path,
+        fb: &super::Fallback,
+        program: &str,
+    ) -> Result<ItemResult, String> {
+        recheck::protected(path, ctx.home)?;
+        match recheck::real_target(path, true, Some(&fb.parent)) {
+            Ok(()) => {}
+            Err(e) if e == recheck::GONE => return Err("already gone".into()),
+            Err(e) => return Err(format!("changed since scan: {e}")),
+        }
+        let size =
+            recheck::inspect_tree(path, false).map_err(|e| format!("changed since scan: {e}"))?;
+        let mut r = self.dispose(ctx, fb.action, &[(path.to_path_buf(), size)]);
+        if r.outcome == Outcome::Done {
+            r.message = format!(
+                "`{program}` is not on PATH, so the cache folder was {} instead",
+                if fb.action == ActionKind::Delete {
+                    "deleted permanently"
+                } else {
+                    "moved to the Trash"
+                }
+            );
+        }
+        Ok(r)
     }
 
     /// Size right before acting; refuses folders that now hold a `.git`.
@@ -932,10 +975,13 @@ impl<'a> Executor<'a> {
         let dest = Some("command".to_string());
         // Corepack may fetch the tool (cleaning is an explicit request) but
         // must never pin or edit the package.json in the current folder.
-        let env: Vec<(OsString, OsString)> = crate::system::tools::COREPACK_NO_EDIT
+        let mut env: Vec<(OsString, OsString)> = crate::system::tools::COREPACK_NO_EDIT
             .iter()
             .map(|(k, v)| (OsString::from(k), OsString::from(v)))
             .collect();
+        if argv[0] == "brew" {
+            env.extend(super::measure::brew_env());
+        }
         // Never in the user's current folder (its package.json or toolchain
         // pins would steer the tool): in a fresh scratch folder.
         let scratch = match ScratchDir::new(&argv[0]) {
@@ -978,17 +1024,31 @@ impl<'a> Executor<'a> {
         }
         // Measure what's left when the finding is a real folder; otherwise
         // trust the scan's estimate.
-        let freed = match path {
+        let measured_freed = || match path {
             Some(p) => {
                 let left = match fs::symlink_metadata(p) {
                     Ok(m) if m.is_dir() => recheck::measure_dir(p).map_or(0, |(s, _)| s),
                     Ok(_) => crate::size::allocated_size(p),
                     Err(_) => 0,
                 };
-                planned.saturating_sub(left)
+                Some(planned.saturating_sub(left))
             }
-            None => planned,
+            None => None,
         };
+        // Some tools (Homebrew) print an error and still exit 0: that is a
+        // failure, not "done".
+        if let Some(err) = out.reported_error() {
+            let mut msg = format!("exit 0 but it reported: {err}");
+            if argv[0] == "brew" && out.mentions("brew trust") {
+                msg.push_str(
+                    " — Homebrew stopped at a tap it doesn't trust: run the `brew trust …` command it names (or `brew untap` that tap), then clean again",
+                );
+            }
+            let mut r = ItemResult::fail(dest, msg);
+            r.freed_bytes = measured_freed().unwrap_or(0);
+            return r;
+        }
+        let freed = measured_freed().unwrap_or(planned);
         let s = out.summary();
         ItemResult::done(
             freed,

@@ -21,6 +21,7 @@
 
 mod execute;
 mod log;
+mod measure;
 mod own_trash;
 mod process;
 mod recheck;
@@ -40,6 +41,7 @@ pub use execute::{
     DEFAULT_COMMAND_TIMEOUT, INTERRUPTED,
 };
 pub use log::{default_log_path, ActionLog};
+pub use measure::{measure, MeasureOptions, DEFAULT_MEASURE_TIMEOUT};
 pub use process::kill_active_command;
 
 use crate::artifacts;
@@ -158,8 +160,35 @@ pub(crate) enum Guard {
     /// and sit in the same (canonical) parent folder as when planned.
     Paths { parents: Vec<Option<PathBuf>> },
     /// A tool command. `existing_path` is the finding's path when it was a
-    /// real folder at planning time (it must still exist).
-    Command { existing_path: Option<PathBuf> },
+    /// real folder at planning time (it must still exist). `fallback`: the
+    /// finding allows trashing (or deleting) that folder instead when the
+    /// tool is no longer on PATH.
+    Command {
+        existing_path: Option<PathBuf>,
+        fallback: Option<Fallback>,
+    },
+}
+
+/// What to do with a command finding's folder when its tool is missing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Fallback {
+    /// Canonical parent folder when planned (must be the same when acting).
+    pub parent: PathBuf,
+    /// [`ActionKind::Trash`] or, with `--permanent`, [`ActionKind::Delete`].
+    pub action: ActionKind,
+}
+
+/// How [`PlanItem::reclaimable_bytes`] was arrived at.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Reclaim {
+    /// The whole target goes: reclaimable = the scan's size.
+    #[default]
+    Size,
+    /// The tool (or lysosome) measured what the cleanup would free.
+    Measured,
+    /// Not measurable: the size is all that is known, as an "up to".
+    UpperBound,
 }
 
 /// One thing `clean` will do.
@@ -181,6 +210,15 @@ pub struct PlanItem {
     /// unreferenced packages): show it as "up to".
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub size_is_upper_bound: bool,
+    /// Best estimate of what cleaning this item frees. Equal to `size_bytes`
+    /// unless [`measure`] measured what the tool would free (then `reclaim`
+    /// is `measured`); `size_bytes` keeps the scan's size.
+    pub reclaimable_bytes: u64,
+    /// How `reclaimable_bytes` was arrived at.
+    pub reclaim: Reclaim,
+    /// What a measurement found, or why there was none (short).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reclaim_note: Option<String>,
     pub tier: Tier,
     /// Status of the finding when planned (`REVIEW` only for artifacts
     /// stripped from a `REVIEW` worktree).
@@ -241,7 +279,10 @@ pub struct Excluded {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Plan {
     pub items: Vec<PlanItem>,
+    /// Sum of `items[].size_bytes` (the scan's sizes).
     pub total_bytes: u64,
+    /// Sum of `items[].reclaimable_bytes`: what the plan is expected to free.
+    pub reclaimable_bytes: u64,
     pub permanent: bool,
     pub excluded: Excluded,
 }
@@ -323,6 +364,7 @@ pub fn plan(findings: &[Finding], sel: &Selection, opts: PlanOptions) -> Plan {
     });
     Plan {
         total_bytes: items.iter().map(|i| i.size_bytes).sum(),
+        reclaimable_bytes: items.iter().map(|i| i.reclaimable_bytes).sum(),
         items,
         permanent: opts.permanent,
         excluded: ex,
@@ -330,6 +372,17 @@ pub fn plan(findings: &[Finding], sel: &Selection, opts: PlanOptions) -> Plan {
 }
 
 impl Plan {
+    /// Whether [`Plan::reclaimable_bytes`] is an "up to": some item could not
+    /// be measured and its size is only an upper bound.
+    pub fn reclaimable_is_upper_bound(&self) -> bool {
+        self.items.iter().any(|i| i.reclaim == Reclaim::UpperBound)
+    }
+
+    /// Recompute [`Plan::reclaimable_bytes`] after items were measured.
+    pub(crate) fn retotal(&mut self) {
+        self.reclaimable_bytes = self.items.iter().map(|i| i.reclaimable_bytes).sum();
+    }
+
     /// The plan narrowed to the items at `picked` (indices into
     /// [`Plan::items`], e.g. what a user ticked in `clean --interactive`).
     /// Order, guards and `permanent` are kept and nothing is added, so a
@@ -372,6 +425,7 @@ impl Plan {
         let items = drop_nested(items);
         Plan {
             total_bytes: items.iter().map(|i| i.size_bytes).sum(),
+            reclaimable_bytes: items.iter().map(|i| i.reclaimable_bytes).sum(),
             items,
             permanent: self.permanent,
             excluded,
@@ -424,6 +478,11 @@ fn item_for(
     paths: &[PathBuf],
     trash_kind: ActionKind,
 ) -> Option<PlanItem> {
+    let upper = f
+        .details
+        .get("size_is_upper_bound")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
     let base = |action: ActionKind, guard: Guard| PlanItem {
         id: f.id.clone(),
         category: f.category,
@@ -432,11 +491,14 @@ fn item_for(
         path: f.path.clone(),
         project: None,
         size_bytes: f.size_bytes,
-        size_is_upper_bound: f
-            .details
-            .get("size_is_upper_bound")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false),
+        size_is_upper_bound: upper,
+        reclaimable_bytes: f.size_bytes,
+        reclaim: if upper {
+            Reclaim::UpperBound
+        } else {
+            Reclaim::Size
+        },
+        reclaim_note: None,
         tier: f.tier,
         status: f.status,
         reason: f.reason.clone(),
@@ -494,10 +556,26 @@ fn item_for(
                 let existing = (f.path.is_absolute()
                     && std::fs::symlink_metadata(&f.path).is_ok_and(|m| m.is_dir()))
                 .then(|| f.path.clone());
+                // Only findings that say so (package caches whose folder is
+                // nothing but cache) may be trashed when the tool is gone.
+                let allows = f
+                    .details
+                    .get("trash_fallback")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                let fallback = existing
+                    .as_ref()
+                    .filter(|_| allows)
+                    .and_then(|p| p.parent()?.canonicalize().ok())
+                    .map(|parent| Fallback {
+                        parent,
+                        action: trash_kind,
+                    });
                 let mut item = base(
                     ActionKind::Command,
                     Guard::Command {
                         existing_path: existing,
+                        fallback,
                     },
                 );
                 item.command = argv.to_vec();
@@ -595,6 +673,9 @@ fn plan_strip(
             project: Some(f.path.clone()),
             size_bytes: size,
             size_is_upper_bound: false,
+            reclaimable_bytes: size,
+            reclaim: Reclaim::Size,
+            reclaim_note: None,
             tier,
             status: f.status,
             reason: "git-ignored artifact folder; the worktree is kept".into(),

@@ -28,6 +28,12 @@ pub(super) const TABLE: [(&str, Category, super::ScanFn); 13] = [
 
 const REFILLED: &str = "package cache, re-downloaded on demand";
 
+/// Detail key: the folder holds nothing but cache, so when the tool is no
+/// longer on PATH `clean` may trash the folder instead of running it. Left
+/// off pnpm (its store tracks projects) and conda (environments hard-link
+/// into `pkgs`, and conda is often just missing from a non-login PATH).
+const TRASH_FALLBACK: &str = "trash_fallback";
+
 fn item(kind: &'static str, path: PathBuf, name: &str) -> Item {
     Item::new(kind, CAT, path, name, Tier::Regenerable).reason(REFILLED)
 }
@@ -61,8 +67,11 @@ fn npm(env: &SystemEnv, ctx: &ScanContext<'_>) -> Vec<Finding> {
     let base = env
         .var_path("npm_config_cache")
         .unwrap_or_else(|| ctx.home.join(".npm"));
-    one(first_dir([base.join("_cacache")])
-        .map(|p| item("npm-cache", p, "npm cache").command(["npm", "cache", "clean", "--force"])))
+    one(first_dir([base.join("_cacache")]).map(|p| {
+        item("npm-cache", p, "npm cache")
+            .command(["npm", "cache", "clean", "--force"])
+            .detail(TRASH_FALLBACK, true)
+    }))
 }
 
 /// `key` from a simple rc file: `key=value` (`.npmrc`, pnpm's `rc`, Go's env
@@ -164,12 +173,76 @@ fn pnpm(env: &SystemEnv, ctx: &ScanContext<'_>) -> Vec<Finding> {
         c.push(h.join(".pnpm-store"));
         first_dir(c)
     });
-    one(found.map(|p| {
-        item("pnpm-store", p, "pnpm store")
-            .command(["pnpm", "store", "prune"])
-            .reason("package store; `pnpm store prune` frees only packages no project uses, so this size is an upper bound")
-            .detail("size_is_upper_bound", true)
-    }))
+    let Some(found) = found else {
+        return Vec::new();
+    };
+    let (current, older) = pnpm_store_versions(&found);
+    let mut items = Vec::new();
+    if let Some(p) = current {
+        items.push(
+            item("pnpm-store", p, "pnpm store")
+                .command(["pnpm", "store", "prune"])
+                .reason("package store; `pnpm store prune` frees only packages no project uses, so this size is an upper bound")
+                .detail("size_is_upper_bound", true),
+        );
+    }
+    for p in older {
+        let v = p
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        items.push(
+            item("pnpm-store-old", p, &format!("pnpm store {v} (older pnpm)")).reason(
+                "store format of an older pnpm: the current pnpm neither uses nor prunes it; re-downloaded if a project still installs with that pnpm",
+            ),
+        );
+    }
+    finish(items)
+}
+
+/// Store format folder number (`v3` → 3, `v10` → 10).
+fn store_version(p: &Path) -> Option<u32> {
+    p.file_name()?.to_str()?.strip_prefix('v')?.parse().ok()
+}
+
+/// pnpm keeps one folder per store format (`v3` for pnpm 7–9, `v10` for
+/// pnpm 10) side by side, and `pnpm store prune` only prunes the current
+/// one. Given what was found (a store root, or a version folder that
+/// `pnpm store path` reported), returns the current version folder (the
+/// reported one, else the highest number, else the root itself when it has
+/// no version folders) and the older version folders beside it.
+fn pnpm_store_versions(found: &Path) -> (Option<PathBuf>, Vec<PathBuf>) {
+    let (root, current) = match store_version(found) {
+        Some(_) => (
+            found.parent().map(Path::to_path_buf),
+            Some(found.to_path_buf()),
+        ),
+        None => (Some(found.to_path_buf()), None),
+    };
+    let mut versions: Vec<(u32, PathBuf)> = root
+        .as_deref()
+        .and_then(|r| std::fs::read_dir(r).ok())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| super::real_dir(e.path()))
+        .filter_map(|p| store_version(&p).map(|v| (v, p)))
+        .collect();
+    versions.sort();
+    let current = match current {
+        Some(c) => c,
+        None => match versions.last() {
+            Some((_, p)) => p.clone(),
+            // Not a versioned store layout: the folder as a whole.
+            None => return (Some(found.to_path_buf()), Vec::new()),
+        },
+    };
+    let older = versions
+        .into_iter()
+        .map(|(_, p)| p)
+        .filter(|p| *p != current)
+        .collect();
+    (Some(current), older)
 }
 
 /// Yarn's cache, from `YARN_CACHE_FOLDER`, `~/.yarnrc` or the default
@@ -191,9 +264,13 @@ fn yarn(env: &SystemEnv, ctx: &ScanContext<'_>) -> Vec<Finding> {
     one(first_dir(c).map(|p| {
         // Yarn 2+ keeps a global mirror that only `--mirror` clears.
         if p.ends_with("berry/cache") {
-            item("yarn-cache", p, "Yarn cache").command(["yarn", "cache", "clean", "--mirror"])
+            item("yarn-cache", p, "Yarn cache")
+                .command(["yarn", "cache", "clean", "--mirror"])
+                .detail(TRASH_FALLBACK, true)
         } else {
-            item("yarn-cache", p, "Yarn cache").command(["yarn", "cache", "clean"])
+            item("yarn-cache", p, "Yarn cache")
+                .command(["yarn", "cache", "clean"])
+                .detail(TRASH_FALLBACK, true)
         }
     }))
 }
@@ -203,8 +280,11 @@ fn bun(env: &SystemEnv, ctx: &ScanContext<'_>) -> Vec<Finding> {
     c.extend(env.var_path("BUN_INSTALL_CACHE_DIR"));
     c.extend(env.var_path("BUN_INSTALL").map(|b| b.join("install/cache")));
     c.push(ctx.home.join(".bun/install/cache"));
-    one(first_dir(c)
-        .map(|p| item("bun-cache", p, "Bun cache").command(["bun", "pm", "cache", "rm"])))
+    one(first_dir(c).map(|p| {
+        item("bun-cache", p, "Bun cache")
+            .command(["bun", "pm", "cache", "rm"])
+            .detail(TRASH_FALLBACK, true)
+    }))
 }
 
 /// pip's cache, from pip's own settings. Never runs `pip cache dir`: that
@@ -217,7 +297,11 @@ fn pip(env: &SystemEnv, ctx: &ScanContext<'_>) -> Vec<Finding> {
     c.extend(env.var_path("PIP_CACHE_DIR"));
     c.extend(pip_config_cache_dir(env, h));
     c.push(os_cache(env, h, "pip", "pip"));
-    one(first_dir(c).map(|p| item("pip-cache", p, "pip cache").command(["pip", "cache", "purge"])))
+    one(first_dir(c).map(|p| {
+        item("pip-cache", p, "pip cache")
+            .command(["pip", "cache", "purge"])
+            .detail(TRASH_FALLBACK, true)
+    }))
 }
 
 /// The last `cache-dir` in pip's config files, in pip's load order (global,
@@ -245,8 +329,13 @@ fn uv(env: &SystemEnv, ctx: &ScanContext<'_>) -> Vec<Finding> {
     let mut fallbacks = Vec::new();
     fallbacks.extend(env.var_path("UV_CACHE_DIR"));
     fallbacks.push(env.xdg_cache(h).join("uv"));
-    one(resolve(&env.tools(h), "uv", &["cache", "dir"], fallbacks)
-        .map(|p| item("uv-cache", p, "uv cache").command(["uv", "cache", "clean"])))
+    one(
+        resolve(&env.tools(h), "uv", &["cache", "dir"], fallbacks).map(|p| {
+            item("uv-cache", p, "uv cache")
+                .command(["uv", "cache", "clean"])
+                .detail(TRASH_FALLBACK, true)
+        }),
+    )
 }
 
 /// conda's package cache. `conda info` is slow, so check the usual install
@@ -332,12 +421,17 @@ fn go(env: &SystemEnv, ctx: &ScanContext<'_>) -> Vec<Finding> {
     );
     let mut items = Vec::new();
     if let Some(p) = modcache {
-        items.push(item("go-modcache", p, "Go module cache").command(["go", "clean", "-modcache"]));
+        items.push(
+            item("go-modcache", p, "Go module cache")
+                .command(["go", "clean", "-modcache"])
+                .detail(TRASH_FALLBACK, true),
+        );
     }
     if let Some(p) = buildcache {
         items.push(
             item("go-buildcache", p, "Go build cache")
                 .command(["go", "clean", "-cache"])
+                .detail(TRASH_FALLBACK, true)
                 .reason("build cache, rebuilt on the next `go build`"),
         );
     }
@@ -369,6 +463,7 @@ fn homebrew(env: &SystemEnv, ctx: &ScanContext<'_>) -> Vec<Finding> {
         resolve(&env.tools(h), "brew", &["--cache"], fallbacks).map(|p| {
             item("homebrew-cache", p, "Homebrew downloads")
                 .command(["brew", "cleanup", "-s"])
+                .detail(TRASH_FALLBACK, true)
                 .reason("downloaded bottles and source archives, re-downloaded on demand")
         }),
     )
@@ -380,6 +475,7 @@ fn cocoapods(env: &SystemEnv, ctx: &ScanContext<'_>) -> Vec<Finding> {
         first_dir([ctx.home.join("Library/Caches/CocoaPods")]).map(|p| {
             item("cocoapods-cache", p, "CocoaPods cache")
                 .command(["pod", "cache", "clean", "--all"])
+                .detail(TRASH_FALLBACK, true)
         }),
     )
 }
@@ -541,7 +637,7 @@ mod tests {
         std::os::unix::fs::symlink(t.path().join("pnpm-dev/shims/pnpm"), bin.join("pnpm")).unwrap();
         let f = run();
         assert!(!marker.exists(), "a version-manager shim was run");
-        assert_eq!(f[0].path, default);
+        assert_eq!(f[0].path, default.join("v10"));
         // A mise-style shim: a link to another program.
         std::fs::remove_file(bin.join("pnpm")).unwrap();
         exe(&t.path().join("mise/bin/mise"), &body);
@@ -557,6 +653,41 @@ mod tests {
         let f = run();
         assert!(marker.exists());
         assert_eq!(f[0].path, reported);
+    }
+
+    #[test]
+    fn older_pnpm_store_formats_are_their_own_trashable_findings() {
+        let t = tempfile::tempdir().unwrap();
+        let h = t.path();
+        let root = h.join(".pnpm-store");
+        write(&root.join("v3/files/00/a"), 50_000);
+        write(&root.join("v10/files/00/b"), 10_000);
+        let f = pnpm(&bare_env(), &ctx(h));
+        let cur = by_kind(&f, "pnpm-store");
+        assert_eq!(cur.len(), 1);
+        assert_eq!(cur[0].path, root.join("v10"));
+        assert_eq!(
+            cur[0].cleanup.as_ref().unwrap().command,
+            ["pnpm", "store", "prune"]
+        );
+        let old = by_kind(&f, "pnpm-store-old");
+        assert_eq!(old.len(), 1);
+        assert_eq!(old[0].path, root.join("v3"));
+        assert_eq!(old[0].tier, Tier::Regenerable);
+        let c = old[0].cleanup.as_ref().unwrap();
+        assert!(c.command.is_empty(), "trashed, not pruned: {c:?}");
+        assert_eq!(c.paths, vec![root.join("v3")]);
+
+        // A reported version folder is the current one, whatever its number.
+        let (cur, old) = pnpm_store_versions(&root.join("v3"));
+        assert_eq!(cur, Some(root.join("v3")));
+        assert_eq!(old, vec![root.join("v10")]);
+        // An unversioned store is taken whole.
+        write(&h.join("flat/files/x"), 10_000);
+        assert_eq!(
+            pnpm_store_versions(&h.join("flat")),
+            (Some(h.join("flat")), Vec::new())
+        );
     }
 
     #[test]

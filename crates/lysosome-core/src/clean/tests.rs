@@ -625,7 +625,8 @@ fn docker_pseudo_paths_are_commands_and_never_trash_targets() {
     assert_eq!(
         docker.guard,
         Guard::Command {
-            existing_path: None
+            existing_path: None,
+            fallback: None,
         }
     );
     assert_eq!(p.excluded.nothing_to_do.items, 1);
@@ -790,4 +791,130 @@ fn held_for_review_lists_review_items_in_scope() {
         ..only_wt
     };
     assert!(held_for_review(&findings, &strip, SystemTime::now()).is_empty());
+}
+
+/// Homebrew prints `Error: …` for an untrusted tap and still exits 0. That
+/// is a failure, with a fix hint, never "done".
+#[test]
+fn exit_zero_with_an_error_line_is_a_failure() {
+    use std::os::unix::fs::PermissionsExt;
+    let t = tempfile::tempdir().unwrap();
+    let base = t.path().canonicalize().unwrap();
+    let bin = base.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let brew = bin.join("brew");
+    std::fs::write(
+        &brew,
+        "#!/bin/sh\necho '==> Pruning'\necho 'Error: Refusing to load the untrusted tap example/tap.' >&2\necho 'Run `brew trust example/tap` to trust it.' >&2\nexit 0\n",
+    )
+    .unwrap();
+    let quiet = bin.join("quietclean");
+    std::fs::write(&quiet, "#!/bin/sh\necho 'removed 3 files, no errors'\n").unwrap();
+    for f in [&brew, &quiet] {
+        std::fs::set_permissions(f, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let mut b = cache_cmd("homebrew-cache", Tier::Regenerable, 9);
+    b.cleanup = Some(Cleanup::command(vec![
+        "brew".into(),
+        "cleanup".into(),
+        "-s".into(),
+    ]));
+    let q = cache_cmd("quietclean", Tier::Regenerable, 9);
+    let p = plan(&[b, q], &Selection::default(), PlanOptions::default());
+    let trash = DirTrash::new(base.join("t"));
+    let mut ex = Executor::new(&trash, base.join("home"), None);
+    ex.path_env = Some(bin.as_os_str().to_owned());
+    let results = ex.execute(&p, &mut |_, _, _| {}).unwrap();
+    let get = |kind: &str| {
+        let i = p.items.iter().position(|i| i.kind == kind).unwrap();
+        results[i].clone()
+    };
+    let r = get("homebrew-cache");
+    assert_eq!(r.outcome, Outcome::Failed, "{r:?}");
+    assert!(
+        r.message.contains("Error: Refusing to load"),
+        "{}",
+        r.message
+    );
+    assert!(r.message.contains("brew trust"), "fix hint: {}", r.message);
+    assert_eq!(r.freed_bytes, 0);
+    let q = get("quietclean");
+    assert_eq!(q.outcome, Outcome::Done, "`no errors` is not an error line");
+}
+
+/// A cache whose tool is gone is moved to the Trash, when the finding
+/// allows it; others are still skipped.
+#[test]
+fn missing_tool_falls_back_to_trashing_the_cache_folder() {
+    let t = tempfile::tempdir().unwrap();
+    let base = t.path().canonicalize().unwrap();
+    let home = base.join("home");
+    let yarn_dir = home.join("Library/Caches/Yarn");
+    let pnpm_dir = home.join("Library/pnpm/store");
+    for d in [&yarn_dir, &pnpm_dir] {
+        std::fs::create_dir_all(d.join("v6")).unwrap();
+        std::fs::write(d.join("v6/pkg.tgz"), vec![7u8; 8192]).unwrap();
+    }
+    let mut y = cache_cmd("yarn-cache", Tier::Regenerable, 8192);
+    y.id = format!("yarn-cache:{}", yarn_dir.display());
+    y.path = yarn_dir.clone();
+    y.details = json!({"name": "Yarn cache", "trash_fallback": true});
+    y.cleanup = Some(Cleanup::command(vec![
+        "yarn".into(),
+        "cache".into(),
+        "clean".into(),
+    ]));
+    let mut pn = cache_cmd("pnpm-store", Tier::Regenerable, 8192);
+    pn.id = format!("pnpm-store:{}", pnpm_dir.display());
+    pn.path = pnpm_dir.clone();
+    pn.cleanup = Some(Cleanup::command(vec![
+        "pnpm".into(),
+        "store".into(),
+        "prune".into(),
+    ]));
+    let p = plan(&[y, pn], &Selection::default(), PlanOptions::default());
+    assert_eq!(p.items.len(), 2);
+    let trash = FakeTrash {
+        inner: DirTrash::new(base.join("t")),
+        seen: Mutex::new(Vec::new()),
+    };
+    let mut ex = Executor::new(&trash, home.clone(), None);
+    ex.path_env = Some(base.join("empty-bin").into_os_string());
+    let results = ex.execute(&p, &mut |_, _, _| {}).unwrap();
+    let get = |kind: &str| {
+        let i = p.items.iter().position(|i| i.kind == kind).unwrap();
+        results[i].clone()
+    };
+    let y = get("yarn-cache");
+    assert_eq!(y.outcome, Outcome::Done, "{y:?}");
+    assert!(y.message.contains("`yarn` is not on PATH"), "{}", y.message);
+    assert!(y.freed_bytes > 0);
+    assert_eq!(y.trashed_bytes, y.freed_bytes);
+    assert!(!yarn_dir.exists());
+    assert_eq!(*trash.seen.lock().unwrap(), vec![yarn_dir]);
+    let pn = get("pnpm-store");
+    assert_eq!(pn.outcome, Outcome::Skipped);
+    assert!(pnpm_dir.exists(), "no fallback without trash_fallback");
+}
+
+#[test]
+fn reclaimable_defaults_to_the_size_and_upper_bounds_say_so() {
+    let mut pnpm = cache_cmd("pnpm-store", Tier::Regenerable, 70);
+    pnpm.details = json!({"name": "pnpm store", "size_is_upper_bound": true});
+    let npm = cache_cmd("npm-cache", Tier::Regenerable, 30);
+    let mut p = plan(&[pnpm, npm], &Selection::default(), PlanOptions::default());
+    assert_eq!(p.total_bytes, 100);
+    assert_eq!(p.reclaimable_bytes, 100);
+    assert!(p.reclaimable_is_upper_bound());
+    let i = p.items.iter_mut().find(|i| i.kind == "pnpm-store").unwrap();
+    assert_eq!(i.reclaim, Reclaim::UpperBound);
+    i.reclaimable_bytes = 5;
+    i.reclaim = Reclaim::Measured;
+    p.retotal();
+    assert_eq!(p.reclaimable_bytes, 35);
+    assert_eq!(p.total_bytes, 100, "the scan's size stays");
+    assert!(!p.reclaimable_is_upper_bound());
+    let v = serde_json::to_value(&p.items[0]).unwrap();
+    assert_eq!(v["reclaim"], "measured");
+    assert_eq!(v["reclaimable_bytes"], 5);
 }

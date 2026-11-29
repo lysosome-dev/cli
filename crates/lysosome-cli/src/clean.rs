@@ -16,7 +16,7 @@ use anyhow::Result;
 use clap::{Args, ValueEnum};
 use lysosome_core::clean::{
     self, ActionKind, ActionLog, DirTrash, Executor, ItemResult, Outcome, Plan, PlanItem,
-    PlanOptions, Scope, Selection, SystemTrash, Trasher,
+    PlanOptions, Reclaim, Scope, Selection, SystemTrash, Trasher,
 };
 use lysosome_core::detector::{Detector, ScanContext};
 use lysosome_core::detectors;
@@ -353,6 +353,17 @@ pub fn run(args: &CleanArgs, global: &GlobalArgs) -> Result<CleanOutput> {
             .map(|(n, _)| n)
             .collect();
         plan = plan.subset(&picked, &sel.tiers);
+    }
+    // Some cleanups free only part of their folder (pnpm, conda, Homebrew):
+    // ask those tools' dry runs what they would free.
+    if plan.items.iter().any(|i| i.action == ActionKind::Command) {
+        if let Some(s) = &spinner {
+            s.set_message("Measuring what the cleanup commands would free");
+        }
+        clean::measure(&mut plan, &clean::MeasureOptions::default());
+        if let Some(s) = &spinner {
+            s.clear();
+        }
     }
     let p = Painter::new(ui::color_enabled(global.no_color, ui::stdout_is_tty()));
     let nothing_changed = |lead: &str| CleanOutput {
@@ -921,11 +932,12 @@ fn action_label(i: &PlanItem) -> &'static str {
     }
 }
 
+/// What the item is expected to free: measured, "≤" an upper bound, or its size.
 pub(crate) fn size_cell(i: &PlanItem) -> String {
-    if i.size_is_upper_bound {
-        format!("≤{}", human_bytes(i.size_bytes))
-    } else {
-        human_bytes(i.size_bytes)
+    match i.reclaim {
+        Reclaim::Measured => human_bytes(i.reclaimable_bytes),
+        Reclaim::UpperBound => format!("≤{}", human_bytes(i.size_bytes)),
+        Reclaim::Size => human_bytes(i.size_bytes),
     }
 }
 
@@ -1106,7 +1118,7 @@ fn render_plan(
     }
 
     writeln!(o).ok();
-    let upper = plan.items.iter().any(|i| i.size_is_upper_bound);
+    let upper = plan.reclaimable_is_upper_bound();
     writeln!(
         o,
         "  {} {} {}",
@@ -1119,7 +1131,7 @@ fn render_plan(
             format!(
                 "{}{}",
                 if upper { "up to " } else { "" },
-                human_bytes(plan.total_bytes)
+                human_bytes(plan.reclaimable_bytes)
             ),
             Style::new().bold().underline()
         ),
@@ -1297,11 +1309,12 @@ fn render_summary(
         .ok();
     }
     writeln!(o, "{line}").ok();
-    let trashed = plan
-        .items
-        .iter()
-        .zip(results)
-        .any(|(i, r)| i.action == ActionKind::Trash && r.outcome == Outcome::Done);
+    let trashed = results.iter().any(|r| r.trashed_bytes > 0)
+        || plan
+            .items
+            .iter()
+            .zip(results)
+            .any(|(i, r)| i.action == ActionKind::Trash && r.outcome == Outcome::Done);
     if trashed {
         let where_ = if dir_trash.is_some() {
             "the LYSOSOME_TRASH_DIR folder"
@@ -1370,6 +1383,8 @@ fn json_doc(
             "planned_items": plan.items.len(),
             "planned_bytes": plan.total_bytes,
             "planned_bytes_is_upper_bound": plan.items.iter().any(|i| i.size_is_upper_bound),
+            "reclaimable_bytes": plan.reclaimable_bytes,
+            "reclaimable_bytes_is_upper_bound": plan.reclaimable_is_upper_bound(),
             "done": count(Outcome::Done),
             "skipped": count(Outcome::Skipped),
             "failed": count(Outcome::Failed),
