@@ -882,16 +882,27 @@ struct ScratchDir(PathBuf);
 
 impl ScratchDir {
     fn new(argv0: &str) -> std::io::Result<Self> {
+        static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let stamp = SystemTime::now()
             .duration_since(SystemTime::UNIX_EPOCH)
             .map_or(0, |d| d.as_nanos());
-        let dir = std::env::temp_dir().join(format!(
-            "{}-cmd-{}-{stamp}",
-            crate::TOOL_NAME,
-            std::process::id()
-        ));
-        // `create_dir`, not `create_dir_all`: fails rather than reuse a folder.
-        fs::create_dir(&dir)?;
+        // `create_dir`, not `create_dir_all`: never reuse an existing folder.
+        let mut tries = 0;
+        let dir = loop {
+            let dir = std::env::temp_dir().join(format!(
+                "{}-cmd-{}-{stamp}-{}",
+                crate::TOOL_NAME,
+                std::process::id(),
+                SEQ.fetch_add(1, Ordering::Relaxed)
+            ));
+            match fs::create_dir(&dir) {
+                Ok(()) => break dir,
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && tries < 16 => {
+                    tries += 1;
+                }
+                Err(e) => return Err(e),
+            }
+        };
         let d = ScratchDir(dir);
         // `bun pm cache rm` refuses to run outside a project ("No package.json
         // was found"), even though it clears the global cache.
