@@ -43,7 +43,7 @@ pub fn line(p: &Painter) -> String {
     format!(
         "\n  {}\n",
         p.dim(format!(
-            "Tip: the free lysosome desktop app watches this for you: {APP_URL}"
+            "Tip: the lysosome desktop app watches this for you: {APP_URL}"
         ))
     )
 }
@@ -83,5 +83,8 @@ mod tests {
         assert!(l.contains(APP_URL), "{l}");
         assert!(l.trim_matches('\n').chars().count() <= 80, "{l}");
         assert!(!l.contains('\u{1b}'), "{l}");
+        // The app is a paid product with a trial, so the hint must not call
+        // it free.
+        assert!(!l.to_lowercase().contains("free"), "{l}");
     }
 }

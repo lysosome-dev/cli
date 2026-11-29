@@ -15,6 +15,12 @@ All notable changes to this project are documented here. The format follows
   a dry run unless the call passes `confirm: true` with exact item ids;
   `--permanent` isn't reachable, and cleanups are logged with actor `mcp`.
 
+### Changed
+
+- The closing tip after `scan` and `clean` no longer calls the desktop app
+  free: it has been a paid app with a 14-day free trial since app 0.2.0. The
+  README's "Desktop app" section says the same.
+
 ## [0.4.1] - 2026-10-15
 
 ### Fixed
