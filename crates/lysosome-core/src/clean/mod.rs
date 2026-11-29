@@ -21,8 +21,13 @@
 
 mod execute;
 mod log;
+mod own_trash;
 mod process;
 mod recheck;
+
+pub use own_trash::{
+    empty_own_trash, own_trash_entries, trash_roots, OwnTrashEntry, OwnTrashState,
+};
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -31,7 +36,7 @@ use std::time::SystemTime;
 use serde::{Deserialize, Serialize};
 
 pub use execute::{
-    delete_permanently, DirTrash, Executor, ItemResult, Outcome, SystemTrash, Trasher,
+    delete_permanently, DirTrash, Executor, ItemResult, Outcome, SystemTrash, Trashed, Trasher,
     DEFAULT_COMMAND_TIMEOUT, INTERRUPTED,
 };
 pub use log::{default_log_path, ActionLog};

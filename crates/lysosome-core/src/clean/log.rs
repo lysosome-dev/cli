@@ -123,6 +123,27 @@ impl ActionLog {
         self.write(entry)
     }
 
+    /// Append the outcome of permanently deleting one of lysosome's own
+    /// Trash entries (`clean --empty-own-trash`).
+    pub fn record_empty_trash(
+        &self,
+        entry: &super::OwnTrashEntry,
+        result: &Result<u64, String>,
+    ) -> std::io::Result<()> {
+        self.write(json!({
+            "ts": crate::rfc3339::format(SystemTime::now()),
+            "tool_version": TOOL_VERSION,
+            "action": "empty_trash",
+            "target": entry.location.to_string_lossy(),
+            "original": entry.original.to_string_lossy(),
+            "size_bytes": entry.size_bytes,
+            "freed_bytes": result.as_ref().map_or(0, |b| *b),
+            "outcome": if result.is_ok() { "done" } else { "failed" },
+            "destination": "deleted permanently",
+            "message": result.as_ref().err().cloned().unwrap_or_default(),
+        }))
+    }
+
     fn write(&self, mut entry: serde_json::Value) -> std::io::Result<()> {
         if let Some(a) = &self.actor {
             entry["actor"] = json!(a);

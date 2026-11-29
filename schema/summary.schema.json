@@ -1,0 +1,86 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/lysosome-dev/cli/schema/summary.schema.json",
+  "title": "lysosome scan summary",
+  "description": "Output of `lysosome scan --summary --json` and `lysosome worktrees --summary --json` (MCP: summary: true): totals instead of every finding, small enough for an agent's context. Versioned by schema_version; consumers must ignore unknown properties.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "tool_version",
+    "kind",
+    "scanned_roots",
+    "dormant_after_days",
+    "summary",
+    "findings",
+    "by_status",
+    "by_kind",
+    "top",
+    "stale_metadata",
+    "skipped"
+  ],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "tool_version": { "type": "string", "minLength": 1 },
+    "kind": { "const": "summary" },
+    "scanned_roots": { "type": "array", "items": { "type": "string" } },
+    "dormant_after_days": { "type": "integer", "minimum": 0 },
+    "summary": {
+      "description": "The same summary object as the full report (schema/lysosome.schema.json).",
+      "type": "object"
+    },
+    "findings": {
+      "description": "How many findings the full report has.",
+      "type": "integer",
+      "minimum": 0
+    },
+    "by_status": {
+      "description": "Items and bytes per status. REMOVABLE, REVIEW, ORPHAN and ACTIVE are always present.",
+      "type": "object",
+      "required": ["REMOVABLE", "REVIEW", "ORPHAN", "ACTIVE"],
+      "additionalProperties": { "$ref": "#/$defs/tally" }
+    },
+    "by_kind": {
+      "description": "Per finding kind (worktree, node_modules, npm-cache...), items and bytes per status that occurs.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": { "$ref": "#/$defs/tally" }
+      }
+    },
+    "top": {
+      "description": "The biggest dormant findings (all findings with --all), at most --top (default 30), biggest first.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "category", "kind", "name", "path", "size_bytes", "tier", "status", "reason"],
+        "properties": {
+          "id": { "type": "string" },
+          "category": { "type": "string" },
+          "kind": { "type": "string" },
+          "name": { "type": "string" },
+          "path": { "type": "string" },
+          "size_bytes": { "type": "integer", "minimum": 0 },
+          "tier": { "enum": ["regenerable", "regenerable_expensive", "review"] },
+          "status": { "enum": ["ACTIVE", "REMOVABLE", "REVIEW", "ORPHAN"] },
+          "reason": { "type": "string" }
+        }
+      }
+    },
+    "stale_metadata": {
+      "description": "How many stale worktree records the full report lists.",
+      "type": "integer",
+      "minimum": 0
+    },
+    "skipped": { "type": "object" }
+  },
+  "$defs": {
+    "tally": {
+      "type": "object",
+      "required": ["items", "bytes"],
+      "properties": {
+        "items": { "type": "integer", "minimum": 0 },
+        "bytes": { "type": "integer", "minimum": 0 }
+      }
+    }
+  }
+}

@@ -45,6 +45,10 @@
     "log_path": {
       "description": "The action log entries were appended to (execute mode), else null.",
       "oneOf": [{ "$ref": "#/$defs/path" }, { "type": "null" }]
+    },
+    "plan_token": {
+      "description": "Dry runs with --plan-token (and every MCP dry run): a token for exactly these items; `lysosome clean --plan <token> --yes` (MCP: plan + confirm) cleans them, re-checked as usual. Expires after an hour, works once. null otherwise (or when nothing is planned). Older versions omit it.",
+      "oneOf": [{ "type": "string", "pattern": "^[0-9a-f]{16}$" }, { "type": "null" }]
     }
   },
   "allOf": [

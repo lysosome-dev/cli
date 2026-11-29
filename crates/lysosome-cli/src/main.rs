@@ -7,8 +7,10 @@ mod errors;
 mod hint;
 mod mcp;
 mod pick;
+mod plans;
 mod progress;
 mod scan;
+mod summary;
 mod ui;
 mod worktrees;
 
@@ -77,6 +79,7 @@ Examples:
   lysosome scan --days 180 --top 50       Long-idle projects, more rows
   lysosome scan --all                     Also list active items
   lysosome scan --json > scan.json        Versioned JSON (schema/lysosome.schema.json)
+  lysosome scan --summary --json --top 10 Totals and the 10 biggest items only
   lysosome scan --profile                 Show phase and detector timings on stderr
 
 Nothing is ever changed.";
@@ -138,7 +141,11 @@ Examples:
                                               Free node_modules etc. inside
                                               dormant worktrees, keep them
   lysosome clean --caches --only 'npm*'       Just the npm cache
-  lysosome clean --older-than 90d --json      Machine-readable plan";
+  lysosome clean --older-than 90d --json      Machine-readable plan
+  lysosome clean ~/code --plan-token          Dry run + a token for exactly this plan
+  lysosome clean --plan <TOKEN> --yes         Clean exactly that plan (re-checked)
+  lysosome clean --empty-own-trash --yes      Delete for good only what lysosome
+                                              put in the Trash (nothing else)";
 
 const CACHES_HELP: &str = "\
 Tiers:
@@ -158,10 +165,13 @@ queried if it's already running. Nothing is ever changed.";
 const MCP_HELP: &str = "\
 Speaks the Model Context Protocol on stdin/stdout, for Claude Code, Cursor,
 Codex and other agents. Tools: scan, worktrees and caches (read-only) and
-clean. clean is a dry run unless the agent passes confirm: true with the
-exact item ids to clean; files go to the Trash, every item is re-checked,
+clean (plus clean_status). clean is a dry run that returns a plan_token
+unless the agent passes confirm: true with that plan (or the exact item ids
+to clean); files go to the Trash, every item is re-checked,
 REVIEW items are never touched, and --permanent is not available. Cleanups
-are logged with actor \"mcp\" unless LYSOSOME_ACTOR is set.
+are logged with actor \"mcp\" unless LYSOSOME_ACTOR is set. A confirmed
+clean still running after ~90 s (LYSOSOME_MCP_WAIT_SECS) continues in the
+background; clean_status returns its result.
 
 Setup:
   claude mcp add lysosome -- lysosome mcp          Claude Code
@@ -283,6 +293,11 @@ pub struct ScanArgs {
     /// Print the versioned JSON report instead of a table
     #[arg(long)]
     pub json: bool,
+
+    /// Only totals by status, category and kind plus the --top biggest
+    /// items (with --json: a small document, schema/summary.schema.json)
+    #[arg(long)]
+    pub summary: bool,
 
     #[command(flatten)]
     pub net: NetArgs,

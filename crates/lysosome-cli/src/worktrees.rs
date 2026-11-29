@@ -58,6 +58,9 @@ pub fn run(args: &WorktreesArgs, global: &GlobalArgs) -> Result<String> {
         eprint!("{}", render_profile(&scan, &warn));
     }
 
+    if args.summary {
+        return crate::summary::output(&scan.to_report(), args, global, &shortener);
+    }
     if args.json {
         let mut s = serde_json::to_string_pretty(&scan.to_report())?;
         s.push('\n');

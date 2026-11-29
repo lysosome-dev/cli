@@ -9,7 +9,8 @@ use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::io::{BufRead, IsTerminal, Write as _};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
 use clap::{Args, ValueEnum};
@@ -27,6 +28,7 @@ use serde_json::{json, Value};
 
 use crate::errors;
 use crate::pick;
+use crate::plans;
 use crate::progress::Reporter;
 use crate::ui::{self, human_bytes, pad_left, pad_right, plural, Painter, PathShortener};
 use crate::worktrees;
@@ -109,6 +111,60 @@ pub struct CleanArgs {
 
     #[command(flatten)]
     pub net: crate::NetArgs,
+
+    /// Save this dry run's exact items under a token (printed; `plan_token`
+    /// in JSON) for `--plan <TOKEN> --yes`. Tokens expire after an hour
+    #[arg(long, conflicts_with_all = ["yes", "interactive", "plan", "empty_own_trash"])]
+    pub plan_token: bool,
+
+    /// Clean exactly the items of a `--plan-token` dry run, found again with
+    /// that run's options and re-checked (dry run unless --yes)
+    #[arg(
+        long,
+        value_name = "TOKEN",
+        conflicts_with_all = [
+            "roots", "worktrees", "artifacts", "caches", "strip_artifacts", "tier",
+            "older_than", "only", "interactive", "days", "depth", "empty_own_trash",
+        ]
+    )]
+    pub plan: Option<String>,
+
+    /// Permanently delete only what lysosome itself moved to the Trash (per
+    /// its action log) and is still there; nothing else in the Trash is
+    /// touched (dry run unless --yes)
+    #[arg(
+        long,
+        conflicts_with_all = [
+            "roots", "worktrees", "artifacts", "caches", "strip_artifacts", "tier",
+            "older_than", "only", "interactive", "permanent",
+        ]
+    )]
+    pub empty_own_trash: bool,
+
+    /// Progress of a running clean, for `lysosome mcp` background jobs.
+    #[arg(skip)]
+    pub job: Option<Arc<JobProgress>>,
+}
+
+/// Live counters of an executing clean (read by `lysosome mcp` while the
+/// clean runs in the background).
+#[derive(Debug, Default)]
+pub struct JobProgress {
+    pub total: AtomicUsize,
+    pub done: AtomicUsize,
+    pub freed_bytes: AtomicU64,
+    pub trashed_bytes: AtomicU64,
+    /// The id of the item being worked on (or last finished).
+    pub current: Mutex<String>,
+}
+
+fn action_log_path(home: &Path) -> PathBuf {
+    clean::default_log_path(
+        home,
+        std::env::var_os("XDG_STATE_HOME")
+            .map(PathBuf::from)
+            .as_deref(),
+    )
 }
 
 fn parse_age(s: &str) -> Result<u64, String> {
@@ -151,6 +207,12 @@ fn selection(args: &CleanArgs) -> Selection {
 }
 
 pub fn run(args: &CleanArgs, global: &GlobalArgs) -> Result<CleanOutput> {
+    if args.empty_own_trash {
+        return empty_own_trash(args, global);
+    }
+    if let Some(token) = &args.plan {
+        return run_plan(token, args, global);
+    }
     if args.permanent && !args.yes {
         return Err(errors::fail(
             "needs_yes",
@@ -280,7 +342,7 @@ pub fn run(args: &CleanArgs, global: &GlobalArgs) -> Result<CleanOutput> {
                     if missing.len() == 1 { "is" } else { "are" },
                     missing.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ")
                 ),
-                "repeat the dry run's roots, days, depth, tier and scope; items that changed or became REVIEW are left out",
+                "run the dry run again (same roots, days, depth, tier and scope, or a fresh --plan-token); items that changed or became REVIEW are left out",
             ));
         }
         let picked = plan
@@ -358,10 +420,61 @@ pub fn run(args: &CleanArgs, global: &GlobalArgs) -> Result<CleanOutput> {
     }
 
     if !execute {
-        let text = if args.json {
-            json_doc(&scan.report.scanned_roots, args, &sel, &plan, None, None)?
+        let token = if args.plan_token && !plan.items.is_empty() {
+            let saved = plans::SavedPlan {
+                token: String::new(),
+                created: 0,
+                roots: ctx.roots.clone(),
+                days: args.days,
+                depth: args.depth,
+                regenerable_expensive: args.tier == TierArg::RegenerableExpensive,
+                worktrees: args.worktrees,
+                artifacts: args.artifacts,
+                caches: args.caches,
+                strip_artifacts: args.strip_artifacts,
+                older_than: args.older_than,
+                no_gh: args.net.no_gh,
+                offline: args.net.offline,
+                skip: lysosome_core::walk::skip_paths(),
+                ids: plan.items.iter().map(|i| i.id.clone()).collect(),
+                planned_bytes: plan.total_bytes,
+            };
+            let dir = plans::dir(&action_log_path(&home));
+            Some(plans::save(&dir, saved).map_err(|e| {
+                errors::fail(
+                    "plan_token",
+                    format!("could not save the plan in {}: {e}", dir.display()),
+                    "make sure that folder is writable (or set XDG_STATE_HOME to another folder)",
+                )
+            })?)
         } else {
-            render_plan(&plan, args, &sel, &p, &shortener, false)
+            None
+        };
+        let text = if args.json {
+            json_doc(
+                &scan.report.scanned_roots,
+                args,
+                &sel,
+                &plan,
+                None,
+                None,
+                token.as_deref(),
+            )?
+        } else {
+            let mut t = render_plan(&plan, args, &sel, &p, &shortener, false);
+            if let Some(tok) = &token {
+                writeln!(
+                    t,
+                    "  {} {}  {}",
+                    p.dim("Plan token:"),
+                    p.bold(tok),
+                    p.dim(format!(
+                        "`lysosome clean --plan {tok} --yes` cleans exactly these items (for an hour)"
+                    ))
+                )
+                .ok();
+            }
+            t
         };
         return Ok(CleanOutput {
             text,
@@ -370,12 +483,7 @@ pub fn run(args: &CleanArgs, global: &GlobalArgs) -> Result<CleanOutput> {
     }
 
     // --- execute ------------------------------------------------------------
-    let log_path = clean::default_log_path(
-        &home,
-        std::env::var_os("XDG_STATE_HOME")
-            .map(PathBuf::from)
-            .as_deref(),
-    );
+    let log_path = action_log_path(&home);
     let log = ActionLog::open(&log_path)
         .map_err(|e| {
             errors::fail(
@@ -428,7 +536,16 @@ pub fn run(args: &CleanArgs, global: &GlobalArgs) -> Result<CleanOutput> {
         j.plan(plan.items.len(), plan.total_bytes);
     }
     let total = plan.items.len();
+    if let Some(j) = &args.job {
+        j.total.store(total, Ordering::SeqCst);
+    }
     let results = ex.execute(&plan, &mut |i, item, r| {
+        if let Some(j) = &args.job {
+            j.done.store(i + 1, Ordering::SeqCst);
+            j.freed_bytes.fetch_add(r.freed_bytes, Ordering::SeqCst);
+            j.trashed_bytes.fetch_add(r.trashed_bytes, Ordering::SeqCst);
+            *j.current.lock().unwrap_or_else(|e| e.into_inner()) = item.id.clone();
+        }
         if stream {
             print_now(&result_line(item, r, &p, &shortener));
         }
@@ -460,6 +577,7 @@ pub fn run(args: &CleanArgs, global: &GlobalArgs) -> Result<CleanOutput> {
             &plan,
             Some(&results),
             Some(&log_path),
+            None,
         )?
     } else {
         let mut text = render_summary(
@@ -477,6 +595,251 @@ pub fn run(args: &CleanArgs, global: &GlobalArgs) -> Result<CleanOutput> {
         text
     };
     Ok(CleanOutput { text, failed })
+}
+
+/// `--plan <token>`: the saved dry run's options and exact ids.
+fn run_plan(token: &str, args: &CleanArgs, global: &GlobalArgs) -> Result<CleanOutput> {
+    let home = dirs::home_dir().ok_or(lysosome_core::Error::NoHomeDir)?;
+    let dir = plans::dir(&action_log_path(&home));
+    let saved = plans::load(&dir, token).map_err(|e| {
+        let (code, msg) = match e {
+            plans::LoadError::Invalid => ("plan_invalid", format!("`{token}` is not a plan token")),
+            plans::LoadError::Unknown => (
+                "plan_unknown",
+                format!("no plan with token {token} (already used, or made on another machine)"),
+            ),
+            plans::LoadError::Expired => (
+                "plan_expired",
+                format!("plan {token} is more than an hour old"),
+            ),
+            plans::LoadError::Corrupt => ("plan_corrupt", format!("plan {token} can't be read")),
+        };
+        errors::fail(
+            code,
+            msg,
+            "run `lysosome clean --plan-token` (with the options you want) for a fresh plan",
+        )
+    })?;
+    if saved.skip != lysosome_core::walk::skip_paths() {
+        return Err(errors::fail(
+            "plan_skip",
+            "this plan was made with different --skip folders",
+            "pass the same --skip as the dry run that printed the token",
+        ));
+    }
+    let mut a = args.clone();
+    a.plan = None;
+    a.roots = saved.roots;
+    a.days = saved.days;
+    a.depth = saved.depth;
+    a.tier = if saved.regenerable_expensive {
+        TierArg::RegenerableExpensive
+    } else {
+        TierArg::Regenerable
+    };
+    a.worktrees = saved.worktrees;
+    a.artifacts = saved.artifacts;
+    a.caches = saved.caches;
+    a.strip_artifacts = saved.strip_artifacts;
+    a.older_than = saved.older_than;
+    a.net = crate::NetArgs {
+        no_gh: saved.no_gh,
+        offline: saved.offline,
+    };
+    a.only = saved.ids;
+    a.only_exact = true;
+    let out = run(&a, global)?;
+    if a.yes {
+        plans::forget(&dir, token);
+    }
+    Ok(out)
+}
+
+/// `--empty-own-trash`: list (or with --yes, delete) lysosome's own Trash entries.
+fn empty_own_trash(args: &CleanArgs, global: &GlobalArgs) -> Result<CleanOutput> {
+    use lysosome_core::clean::OwnTrashState;
+    let home = dirs::home_dir().ok_or(lysosome_core::Error::NoHomeDir)?;
+    let shortener = PathShortener::new(Some(home.clone()));
+    let log_path = action_log_path(&home);
+    let dir_trash = std::env::var_os("LYSOSOME_TRASH_DIR")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute());
+    let xdg_data = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from);
+    let roots = clean::trash_roots(&home, xdg_data.as_deref(), dir_trash.as_deref());
+    let entries = clean::own_trash_entries(&log_path, &roots).map_err(|e| {
+        errors::fail(
+            "action_log",
+            format!("could not read the action log {}: {e}", log_path.display()),
+            "check that the file is readable",
+        )
+    })?;
+    let ready: Vec<_> = entries
+        .iter()
+        .filter(|e| e.state == OwnTrashState::Ready)
+        .cloned()
+        .collect();
+    let results = if args.yes && !ready.is_empty() {
+        let log = ActionLog::open(&log_path)
+            .map_err(|e| {
+                errors::fail(
+                    "action_log",
+                    format!(
+                        "could not open the action log {}: {e}; nothing was changed",
+                        log_path.display()
+                    ),
+                    "make sure that folder is writable (or set XDG_STATE_HOME to another folder)",
+                )
+            })?
+            .with_actor(std::env::var("LYSOSOME_ACTOR").ok().as_deref());
+        Some(clean::empty_own_trash(&ready, &roots, &log))
+    } else {
+        None
+    };
+    let count = |s: OwnTrashState| entries.iter().filter(|e| e.state == s).count();
+    let ready_bytes: u64 = ready.iter().map(|e| e.size_bytes).sum();
+    let freed: u64 = results
+        .iter()
+        .flatten()
+        .map(|r| *r.as_ref().unwrap_or(&0))
+        .sum();
+    let failed = results.iter().flatten().filter(|r| r.is_err()).count();
+    if args.json {
+        let items: Vec<Value> = ready
+            .iter()
+            .enumerate()
+            .map(|(n, e)| {
+                let mut v = serde_json::to_value(e).unwrap_or(Value::Null);
+                v["result"] = match results.as_ref().map(|r| &r[n]) {
+                    None => Value::Null,
+                    Some(Ok(b)) => json!({"outcome": "done", "freed_bytes": b, "message": ""}),
+                    Some(Err(m)) => json!({"outcome": "failed", "freed_bytes": 0, "message": m}),
+                };
+                v
+            })
+            .collect();
+        let refused: Vec<Value> = entries
+            .iter()
+            .filter(|e| e.state == OwnTrashState::Refused)
+            .map(|e| serde_json::to_value(e).unwrap_or(Value::Null))
+            .collect();
+        let doc = json!({
+            "schema_version": lysosome_core::SCHEMA_VERSION,
+            "tool_version": lysosome_core::TOOL_VERSION,
+            "kind": "empty_own_trash",
+            "mode": if results.is_some() { "execute" } else { "dry_run" },
+            "log_path": log_path.to_string_lossy(),
+            "items": items,
+            "refused": refused,
+            "summary": {
+                "ready_items": ready.len(),
+                "ready_bytes": ready_bytes,
+                "gone": count(OwnTrashState::Gone),
+                "refused": count(OwnTrashState::Refused),
+                "done": results.iter().flatten().filter(|r| r.is_ok()).count(),
+                "failed": failed,
+                "freed_bytes": freed,
+            },
+        });
+        let mut s = serde_json::to_string_pretty(&doc)?;
+        s.push('\n');
+        return Ok(CleanOutput {
+            text: s,
+            failed: failed > 0,
+        });
+    }
+    let p = Painter::new(ui::color_enabled(global.no_color, ui::stdout_is_tty()));
+    let mut o = String::new();
+    writeln!(o).ok();
+    if results.is_none() {
+        writeln!(
+            o,
+            "  {} {}",
+            p.paint("Dry run.", Style::new().bold()),
+            p.dim("Nothing will be changed.")
+        )
+        .ok();
+    }
+    if ready.is_empty() {
+        writeln!(
+            o,
+            "  {} {}",
+            p.paint("✓", Style::new().green().bold()),
+            p.bold("Nothing lysosome moved to the Trash is still there.")
+        )
+        .ok();
+    }
+    for (n, e) in ready.iter().enumerate() {
+        let (mark, note) = match results.as_ref().map(|r| &r[n]) {
+            None => (" ".to_string(), String::new()),
+            Some(Ok(_)) => (p.paint("✓", Style::new().green().bold()), String::new()),
+            Some(Err(m)) => (
+                p.paint("✗", Style::new().red().bold()),
+                format!("  {}", p.paint(format!("└ {m}"), Style::new().red())),
+            ),
+        };
+        writeln!(
+            o,
+            "    {mark} {}  {}{note}",
+            pad_left(&human_bytes(e.size_bytes), 9),
+            shortener.short(&e.location)
+        )
+        .ok();
+    }
+    for e in entries.iter().filter(|e| e.state == OwnTrashState::Refused) {
+        writeln!(
+            o,
+            "    {} {}",
+            p.dim(format!("kept {}", shortener.short(&e.location))),
+            p.dim(format!("({})", e.reason))
+        )
+        .ok();
+    }
+    writeln!(o).ok();
+    match &results {
+        None if !ready.is_empty() => {
+            writeln!(
+                o,
+                "  {} {} {}",
+                p.bold("Would free"),
+                p.paint(human_bytes(ready_bytes), Style::new().bold().underline()),
+                p.dim(format!(
+                    "({}) · deleted permanently, the rest of the Trash is left alone",
+                    plural(ready.len() as u64, "item", "items")
+                ))
+            )
+            .ok();
+            writeln!(o).ok();
+            writeln!(o, "  {}", p.bold("Run again with --yes to do it.")).ok();
+        }
+        None => {}
+        Some(_) => {
+            writeln!(
+                o,
+                "  {} {}{}",
+                p.bold("Freed"),
+                p.paint(human_bytes(freed), Style::new().bold().underline().green()),
+                if failed > 0 {
+                    format!(
+                        " {}",
+                        p.paint(format!("· {failed} failed"), Style::new().red())
+                    )
+                } else {
+                    String::new()
+                }
+            )
+            .ok();
+            writeln!(
+                o,
+                "  {}",
+                p.dim(format!("Action log: {}", shortener.short(&log_path)))
+            )
+            .ok();
+        }
+    }
+    Ok(CleanOutput {
+        text: o,
+        failed: failed > 0,
+    })
 }
 
 static STOP: AtomicBool = AtomicBool::new(false);
@@ -981,6 +1344,7 @@ fn json_doc(
     plan: &Plan,
     results: Option<&[ItemResult]>,
     log_path: Option<&Path>,
+    plan_token: Option<&str>,
 ) -> Result<String> {
     let mut items = Vec::with_capacity(plan.items.len());
     for (n, i) in plan.items.iter().enumerate() {
@@ -1013,6 +1377,7 @@ fn json_doc(
             "trashed_bytes": results.map_or(0, |r| r.iter().map(|x| x.trashed_bytes).sum::<u64>()),
         },
         "log_path": log_path.map(|p| p.to_string_lossy().into_owned()),
+        "plan_token": plan_token,
     });
     let mut s = serde_json::to_string_pretty(&doc)?;
     s.push('\n');
