@@ -1,0 +1,12 @@
+# lysosome recipe: run lysosome-tidy.service every hour. See README.md.
+[Unit]
+Description=Run lysosome-tidy hourly
+
+[Timer]
+OnBootSec=15min
+OnUnitActiveSec=1h
+RandomizedDelaySec=5min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

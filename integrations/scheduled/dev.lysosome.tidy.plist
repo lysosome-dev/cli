@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  lysosome recipe: run lysosome-tidy.sh every hour (macOS launchd).
+  Replace __HOME__ with your home folder (the install command in README.md
+  does it). launchd doesn't expand ~ or $HOME.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>dev.lysosome.tidy</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string>__HOME__/.local/bin/lysosome-tidy</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/opt/homebrew/bin:/usr/local/bin:__HOME__/.cargo/bin:__HOME__/.local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    <key>LYSOSOME_ROOTS</key>
+    <string>__HOME__</string>
+    <key>LYSOSOME_MIN_FREE_GB</key>
+    <string>20</string>
+  </dict>
+  <key>StartInterval</key>
+  <integer>3600</integer>
+  <key>RunAtLoad</key>
+  <false/>
+  <key>Nice</key>
+  <integer>10</integer>
+  <key>LowPriorityIO</key>
+  <true/>
+  <key>ProcessType</key>
+  <string>Background</string>
+  <key>StandardOutPath</key>
+  <string>__HOME__/Library/Logs/lysosome/tidy.log</string>
+  <key>StandardErrorPath</key>
+  <string>__HOME__/Library/Logs/lysosome/tidy.log</string>
+</dict>
+</plist>

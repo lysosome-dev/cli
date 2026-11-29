@@ -1,0 +1,15 @@
+{
+  "hooks": {
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$HOME/.claude/hooks/tidy-merged-worktree.sh\" || true",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

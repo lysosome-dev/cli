@@ -1,0 +1,13 @@
+# lysosome recipe: one run of lysosome-tidy (systemd user service).
+# Started hourly by lysosome-tidy.timer. See README.md.
+[Unit]
+Description=lysosome: clean the safe tier and warn when disk is low
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash %h/.local/bin/lysosome-tidy
+Environment=PATH=%h/.cargo/bin:%h/.local/bin:/home/linuxbrew/.linuxbrew/bin:/usr/local/bin:/usr/bin:/bin
+Environment=LYSOSOME_ROOTS=%h
+Environment=LYSOSOME_MIN_FREE_GB=20
+Nice=10
+IOSchedulingClass=idle

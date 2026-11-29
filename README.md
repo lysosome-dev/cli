@@ -336,6 +336,14 @@ On Claude Code older than 2.1.275, run `/plugin marketplace add lysosome-dev/cli
 
   Nothing happens on `/clear` or `/resume`, which keep the session going in the same folder. Nothing happens either while any process still works in that folder (your terminal, another session, a dev server); the plugin waits for the session to exit, then checks. Every cleanup is `lysosome clean`, so the [safety rules](#safety-rules) still decide: dirty, untracked, locked or unpushed worktrees are never touched. Cleanups the plugin runs are written to the action log with `"actor": "claude-code"`.
 
+### More recipes: hooks, schedules, MCP configs
+
+[`integrations/`](integrations/) has copy-paste recipes, each with a two-minute README:
+
+- [a `SessionEnd` hook](integrations/claude-code-hook/) that removes a session's worktree once its PR is merged, with no plugin;
+- [a launchd agent or systemd timer](integrations/scheduled/) that cleans the safe tier hourly and warns when free space is low;
+- [MCP configs](integrations/mcp/) for Claude Code, Claude Desktop, Cursor and Codex.
+
 ## MCP server: any agent can scan and clean safely
 
 > **Next release.** `lysosome mcp` is on `main` but not in a release yet: 0.4.1 (what `brew install`, `cargo install` and the install script give you today) answers `unrecognized subcommand 'mcp'`. Until the next release, install the latest code with `cargo install --locked --git https://github.com/lysosome-dev/cli lysosome`.
