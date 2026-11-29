@@ -244,11 +244,12 @@ lysosome caches --json                   # same versioned JSON contract
 | Category | What | Tier |
 |---|---|---|
 | AI models | Ollama models by name (`llama3.1:8b`; shared layers counted once), Hugging Face hub repos (`meta-llama/Llama-3-8B`, honors `HF_HOME`), LM Studio models, `~/.cache/torch`, whisper models | costly |
-| Containers | Docker images (unused → removable, in use → review), build cache, volumes (review); OrbStack data (review) | costly / cache / review |
+| Containers | Docker images (unused → removable, in use → review), build cache, volumes (review); Docker Scout cache; Docker Desktop's disk image `Docker.raw` (review: the space it holds beyond what Docker uses, given back after a prune and a Docker Desktop restart; never touched); OrbStack data (review) | costly / cache / review |
 | Xcode (macOS) | DerivedData, `iOS DeviceSupport` per version, simulator runtimes and unavailable simulators, Archives (review: dSYMs) | cache / costly / review |
 | Package caches | npm, pnpm, Yarn, Bun, pip, uv, conda, Cargo, Go module + build cache, Gradle, Maven, Homebrew, CocoaPods | cache |
 | Android | emulators (AVDs), SDK system images | costly |
 | Editors | VS Code and Cursor caches, JetBrains caches | cache |
+| App caches | `~/Library/Caches` (Linux: `~/.cache`) per app, minus what other rows already cover; Chromium browser profile caches (Chrome, Brave, Edge, Arc, Chromium, Vivaldi: `Cache`, `Code Cache`, `GPUCache`, Service Worker caches, never history, cookies or other profile data); Electron app caches (Slack, Discord, Teams, Notion, Figma, Postman, Obsidian, Claude, Spotify); sandboxed apps' `~/Library/Containers/<app>/Data/Library/Caches` (macOS). Folders under 10 MB are left out, and anything written in the last day is `ACTIVE` (quit the app first) | cache |
 
 Tiers: **cache** (`regenerable`) is refilled on demand; **costly** (`regenerable_expensive`) can be re-downloaded but it takes time and bandwidth, and the JSON includes `details.redownload_bytes`; **review** may hold something you can't rebuild. Every finding names the tool's own cleanup command where one exists (`npm cache clean --force`, `brew cleanup -s`, `go clean -modcache`, `docker builder prune --force`, `xcrun simctl delete unavailable`, `ollama rm <model>`), otherwise the folder to move to the Trash.
 

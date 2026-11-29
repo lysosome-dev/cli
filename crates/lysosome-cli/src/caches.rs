@@ -1,5 +1,5 @@
 //! `lysosome caches` (alias `system`): package caches, AI models, Docker,
-//! Xcode, Android and editor data, grouped by category.
+//! Xcode, Android, editor data and app caches, grouped by category.
 
 use std::fmt::Write as _;
 use std::time::{Duration, Instant, SystemTime};
@@ -19,19 +19,20 @@ const NAME_MAX: usize = 40;
 const WHERE_MAX: usize = 64;
 
 /// Categories the system detectors report on.
-const SYSTEM_CATEGORIES: [Category; 6] = [
+const SYSTEM_CATEGORIES: [Category; 7] = [
     Category::AiModels,
     Category::Containers,
     Category::Xcode,
     Category::PackageCaches,
     Category::Android,
     Category::Editors,
+    Category::AppCaches,
 ];
 
 #[derive(Debug, Clone, Args)]
 pub struct CachesArgs {
     /// Only these categories (repeatable): ai_models, containers, xcode,
-    /// package_caches, android, editors
+    /// package_caches, android, editors, app_caches
     #[arg(long = "category", value_name = "C", value_parser = parse_category)]
     pub categories: Vec<Category>,
 
@@ -52,7 +53,7 @@ fn parse_category(s: &str) -> Result<Category, String> {
         Ok(c)
     } else {
         Err(format!(
-            "`{s}` is not a cache category; use one of: ai_models, containers, xcode, package_caches, android, editors"
+            "`{s}` is not a cache category; use one of: ai_models, containers, xcode, package_caches, android, editors, app_caches"
         ))
     }
 }

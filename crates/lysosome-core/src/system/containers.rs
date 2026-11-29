@@ -1,5 +1,6 @@
-//! Docker (via `docker system df -v`, only if the daemon already answers) and
-//! the OrbStack data folder. Never starts Docker.
+//! Docker (via `docker system df -v`, only if the daemon already answers),
+//! Docker Desktop's disk image (`Docker.raw`), the Docker Scout cache and the
+//! OrbStack data folder. Never starts Docker, never touches `Docker.raw`.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -12,8 +13,12 @@ use crate::model::{Category, Finding, Tier};
 
 const CAT: Category = Category::Containers;
 
-pub(super) const TABLE: [(&str, Category, super::ScanFn); 2] =
-    [("docker", CAT, docker), ("orbstack", CAT, orbstack)];
+pub(super) const TABLE: [(&str, Category, super::ScanFn); 4] = [
+    ("docker", CAT, docker),
+    ("docker-disk", CAT, docker_disk),
+    ("docker-scout", CAT, docker_scout),
+    ("orbstack", CAT, orbstack),
+];
 
 /// `docker system df -v` computes sizes and can take a while.
 const DF_TIMEOUT: Duration = Duration::from_secs(45);
@@ -230,6 +235,131 @@ pub(super) fn docker_items(v: &Value) -> Vec<Item> {
     items
 }
 
+/// Docker Desktop's VM disk image. It's a sparse file: images, containers,
+/// volumes and build cache live inside it, and space they free comes back
+/// only once Docker Desktop trims the file (it does after a prune, or on
+/// restart). Reported as `REVIEW` with no cleanup (lysosome never touches
+/// it). When the daemon answers, `size_bytes` is only the part *beyond* what
+/// Docker reports using (the rest is listed by the `docker` detector), so
+/// nothing is counted twice.
+fn docker_disk(env: &SystemEnv, ctx: &ScanContext<'_>) -> Vec<Finding> {
+    let Some(raw) = docker_raw_path(&ctx.home) else {
+        return Vec::new();
+    };
+    let tools = env.tools(&ctx.home);
+    let daemon_up = tools
+        .output_with_timeout(
+            "docker",
+            ["version", "--format", "{{.Server.Version}}"],
+            env.probe_timeout,
+        )
+        .is_some_and(|v| !v.is_empty());
+    let used = if daemon_up {
+        tools
+            .output_with_timeout("docker", ["system", "df", "--format", "json"], DF_TIMEOUT)
+            .and_then(|out| docker_df_used(&out))
+    } else {
+        None
+    };
+    finish(vec![docker_disk_item(&raw, used)])
+}
+
+/// Where Docker Desktop keeps `Docker.raw`: its settings' `DataFolder`, else
+/// the default folder.
+fn docker_raw_path(home: &Path) -> Option<PathBuf> {
+    let group = home.join("Library/Group Containers/group.com.docker");
+    let configured = ["settings-store.json", "settings.json"]
+        .iter()
+        .filter_map(|f| std::fs::read_to_string(group.join(f)).ok())
+        .filter_map(|s| serde_json::from_str::<Value>(&s).ok())
+        .find_map(|v| {
+            v.get("DataFolder")
+                .or_else(|| v.get("dataFolder"))
+                .and_then(Value::as_str)
+                .map(PathBuf::from)
+                .filter(|p| p.is_absolute())
+        });
+    configured
+        .into_iter()
+        .chain([
+            home.join("Library/Containers/com.docker.docker/Data/vms/0/data"),
+            home.join(".docker/desktop/vms/0/data"),
+        ])
+        .map(|d| d.join("Docker.raw"))
+        .find(|p| std::fs::symlink_metadata(p).is_ok_and(|m| m.is_file()))
+}
+
+/// Bytes Docker says it uses: the sum of `Size` over `docker system df
+/// --format json` (one JSON object per line: Images, Containers, Local
+/// Volumes, Build Cache).
+fn docker_df_used(out: &str) -> Option<u64> {
+    let mut total = None;
+    for line in out.lines().filter(|l| !l.trim().is_empty()) {
+        let v: Value = serde_json::from_str(line).ok()?;
+        *total.get_or_insert(0) += bytes(&v, "Size");
+    }
+    total
+}
+
+fn docker_disk_item(raw: &Path, used: Option<u64>) -> Item {
+    let allocated = crate::size::allocated_size(raw);
+    let (size, reason) = match used {
+        Some(u) => (
+            allocated.saturating_sub(u),
+            "Docker Desktop's disk image holds more than Docker uses; restart Docker Desktop to trim it after removing images, volumes or build cache (Troubleshoot > Clean / Purge data resets everything)",
+        ),
+        None => (
+            allocated,
+            "Docker Desktop's disk image (images, containers, volumes, build cache); start Docker to see what's inside, or use Troubleshoot > Clean / Purge data in Docker Desktop",
+        ),
+    };
+    let mut item = Item::new(
+        "docker-disk-image",
+        CAT,
+        raw.to_path_buf(),
+        "Docker Desktop disk image",
+        Tier::Review,
+    )
+    .reason(reason)
+    .size(size)
+    .last_activity(super::touched(raw))
+    .detail("image_bytes", allocated);
+    if let Some(u) = used {
+        item = item.detail("docker_used_bytes", u);
+    }
+    item
+}
+
+/// Docker Scout's SBOM cache (`~/.docker/scout`), regenerated on demand.
+/// Cleaned with `docker scout cache prune` when the Scout plugin answers,
+/// else moved to the Trash.
+fn docker_scout(env: &SystemEnv, ctx: &ScanContext<'_>) -> Vec<Finding> {
+    let Some(dir) = real_dir(ctx.home.join(".docker/scout")) else {
+        return Vec::new();
+    };
+    let has_scout = env
+        .tools(&ctx.home)
+        .output_with_timeout("docker", ["scout", "version"], env.probe_timeout)
+        .is_some();
+    finish(vec![scout_item(dir, has_scout)])
+}
+
+fn scout_item(dir: PathBuf, has_scout: bool) -> Item {
+    let item = Item::new(
+        "docker-scout-cache",
+        CAT,
+        dir,
+        "Docker Scout cache",
+        Tier::Regenerable,
+    )
+    .reason("Docker Scout's cached SBOMs, regenerated when needed");
+    if has_scout {
+        item.command(["docker", "scout", "cache", "prune", "--sboms", "--force"])
+    } else {
+        item
+    }
+}
+
 /// OrbStack keeps images, volumes and Linux machines in one data folder.
 fn orbstack(env: &SystemEnv, ctx: &ScanContext<'_>) -> Vec<Finding> {
     // When OrbStack *is* the Docker engine, its images and volumes are already
@@ -344,5 +474,49 @@ mod tests {
         let f = orbstack_items(t.path());
         assert_eq!(f.len(), 1);
         assert_eq!(f[0].status, Status::Review);
+    }
+
+    #[test]
+    fn docker_disk_image_counts_only_what_docker_does_not_use() {
+        let t = tempfile::tempdir().unwrap();
+        let h = t.path();
+        assert!(docker_raw_path(h).is_none());
+        let data = h.join("custom/data");
+        testutil::write(&data.join("Docker.raw"), 3_000_000);
+        let settings = h.join("Library/Group Containers/group.com.docker/settings-store.json");
+        testutil::write(&settings, 0);
+        std::fs::write(
+            &settings,
+            format!(r#"{{"DataFolder": "{}"}}"#, data.display()),
+        )
+        .unwrap();
+        let raw = docker_raw_path(h).unwrap();
+        assert_eq!(raw, data.join("Docker.raw"));
+        let out = "{\"Type\":\"Images\",\"Size\":\"1MB\"}\n{\"Type\":\"Build Cache\",\"Size\":\"500kB\"}\n";
+        assert_eq!(docker_df_used(out), Some(1_500_000));
+        let f = finish(vec![docker_disk_item(&raw, Some(1_500_000))]);
+        assert_eq!(f.len(), 1);
+        assert_eq!(f[0].status, Status::Review);
+        assert!(f[0].cleanup.is_none());
+        let image = f[0].details["image_bytes"].as_u64().unwrap();
+        assert_eq!(f[0].size_bytes, image - 1_500_000);
+        assert_eq!(f[0].details["docker_used_bytes"], 1_500_000);
+        let f = finish(vec![docker_disk_item(&raw, None)]);
+        assert_eq!(f[0].size_bytes, image, "daemon down: the whole image");
+    }
+
+    #[test]
+    fn scout_cache_uses_scout_when_available_else_trash() {
+        let t = tempfile::tempdir().unwrap();
+        let dir = t.path().join(".docker/scout");
+        testutil::write(&dir.join("sbom/x"), 10_000);
+        let f = finish(vec![scout_item(dir.clone(), true)]);
+        assert_eq!(
+            f[0].cleanup.as_ref().unwrap().command,
+            ["docker", "scout", "cache", "prune", "--sboms", "--force"]
+        );
+        assert_eq!(f[0].status, Status::Removable);
+        let f = finish(vec![scout_item(dir.clone(), false)]);
+        assert_eq!(f[0].cleanup.as_ref().unwrap().paths, vec![dir]);
     }
 }

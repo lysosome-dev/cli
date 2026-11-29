@@ -26,6 +26,9 @@ pub enum Category {
     Containers,
     Editors,
     Android,
+    /// App caches in the home folder (`~/Library/Caches`, browser and
+    /// Electron app caches, sandboxed apps' caches).
+    AppCaches,
 }
 
 impl Category {
@@ -40,11 +43,12 @@ impl Category {
             Category::Containers => "Containers",
             Category::Editors => "Editor caches",
             Category::Android => "Android",
+            Category::AppCaches => "App caches",
         }
     }
 
     /// Every category, in display order. `summary.by_category` always lists all of them.
-    pub const ALL: [Category; 8] = [
+    pub const ALL: [Category; 9] = [
         Category::Worktrees,
         Category::Artifacts,
         Category::AiModels,
@@ -53,6 +57,7 @@ impl Category {
         Category::Containers,
         Category::Editors,
         Category::Android,
+        Category::AppCaches,
     ];
 }
 

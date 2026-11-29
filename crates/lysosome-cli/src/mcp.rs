@@ -224,7 +224,7 @@ fn tools() -> Value {
         "categories".into(),
         json!({
             "type": "array",
-            "items": { "enum": ["ai_models", "containers", "xcode", "package_caches", "android", "editors"] },
+            "items": { "enum": ["ai_models", "containers", "xcode", "package_caches", "android", "editors", "app_caches"] },
             "description": "Only these categories. Default: all."
         }),
     );

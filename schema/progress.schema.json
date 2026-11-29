@@ -123,7 +123,8 @@
               "package_caches",
               "containers",
               "editors",
-              "android"
+              "android",
+              "app_caches"
             ]
           },
           "findings": {
@@ -155,7 +156,7 @@
             "minLength": 1
           },
           "category": {
-            "enum": ["worktrees", "artifacts", "ai_models", "xcode", "package_caches", "containers", "editors", "android"]
+            "enum": ["worktrees", "artifacts", "ai_models", "xcode", "package_caches", "containers", "editors", "android", "app_caches"]
           },
           "findings": {
             "description": "Its findings, each exactly as in the report's findings array (schema/lysosome.schema.json#/$defs/finding). Across all findings events these are the report's findings, so a client can show partial results while the scan runs.",
