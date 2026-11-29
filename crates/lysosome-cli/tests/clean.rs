@@ -677,7 +677,7 @@ fn corepack_shims_are_never_run_by_a_scan_or_dry_run() {
     };
     assert_eq!(
         path_of("pnpm-store"),
-        Some(store.clone()),
+        Some(store.join("v10")),
         "default store found"
     );
     assert_eq!(
@@ -765,7 +765,7 @@ fn real_pnpm_is_asked_with_downloads_disabled() {
         .iter()
         .find(|f| f["kind"] == "pnpm-store")
         .expect("pnpm store found");
-    assert_eq!(pnpm["path"], custom.to_str().unwrap());
+    assert_eq!(pnpm["path"], custom.join("v10").to_str().unwrap());
     assert!(!marker.exists(), "pnpm ran with an unsafe environment");
     assert!(diff(&before, &snapshot(&fx.dest)).is_empty());
 }

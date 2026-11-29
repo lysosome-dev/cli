@@ -40,6 +40,26 @@ All notable changes to this project are documented here. The format follows
   repository, then removes the outer one. Before, they were skipped with "it
   contains a git checkout (cli/.git inside)".
 
+- `clean` measures what partial cleanups would actually free before it
+  shows the plan, so "Would reclaim" is close to what a run frees. conda: by
+  conda's own rule (tarballs, the index cache, and packages none of whose
+  files is hard-linked into an environment), without running conda, so old
+  conda versions work too. pnpm: store files no project hard-links to.
+  Homebrew: `brew cleanup -s --dry-run`. Plan items gain `reclaimable_bytes`
+  and `reclaim` (`size`, `measured` or `upper_bound`, with a `reclaim_note`);
+  the summary gains `reclaimable_bytes` and
+  `reclaimable_bytes_is_upper_bound`. `size_bytes` and `planned_bytes` keep
+  the scan's sizes. When it can't be told (pnpm on APFS clones packages, so
+  no link count shows use) the size stays an "up to". Additive:
+  `schema_version` stays 1.
+- The pnpm store's older format folders (`v3` beside pnpm 10's `v10`) are
+  their own finding, `pnpm-store-old`, moved to the Trash: `pnpm store
+  prune` only prunes the current format, so they were counted as prunable
+  and never freed. The `pnpm-store` finding is now the current format folder.
+- When a cache's tool is no longer on PATH (Yarn, npm, bun, pip, uv, Go,
+  Homebrew, CocoaPods), `clean` moves the cache folder itself to the Trash
+  instead of skipping it, after the same re-checks as any trashed folder.
+  Never for the pnpm store or conda's package folder.
 - `lysosome mcp`: a Model Context Protocol server on stdio, so Cursor, Codex,
   Claude Code and other agents can call `scan`, `worktrees`, `caches` and
   `clean` (#57). Results are the same versioned JSON as `--json`. `clean` is
@@ -88,6 +108,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- A cleanup command that exits 0 but prints an error (`Error:`, `error:`,
+  `fatal:`, `npm ERR!`) is reported `failed` with that line, never `done`.
+  Homebrew does this for an untrusted tap; the message now says to run the
+  `brew trust …` command it names (or untap it) and clean again.
 - Cleaning several artifact folders of one idle project in one run cleans
   them all. Moving the first to the Trash bumped its folder's mtime and (on
   macOS) rewrote an untracked `.DS_Store`, so the re-check of the next one
