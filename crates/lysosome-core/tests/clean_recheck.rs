@@ -81,6 +81,7 @@ fn outcome_of<'a>(
 fn state_changed_since_the_scan_is_skipped_with_a_reason() {
     let tmp = tempfile::tempdir().unwrap();
     worktrees_that_changed(tmp.path());
+    session_started_after_the_scan(tmp.path());
     artifacts_that_changed(tmp.path());
     own_changes_are_not_activity(tmp.path());
     squash_merged_worktrees_are_reverified(tmp.path());
@@ -200,6 +201,42 @@ for f in index HEAD logs/HEAD; do touch -t 202001011200 "$R/.git/$f"; done
         assert!(r.message.contains("used recently"), "{r:?}");
         assert!(item.path.is_dir());
     }
+}
+
+/// An agent session that starts in a planned worktree (or in the project of
+/// a planned artifact folder) after the scan keeps it: sessions are read
+/// again right before acting.
+fn session_started_after_the_scan(tmp: &Path) {
+    let fx = fixture(&tmp.join("session"), "make_worktrees.sh");
+    let home = fx.join("home");
+    let sel = Selection {
+        scopes: [Scope::Worktrees].into_iter().collect(),
+        ..Selection::default()
+    };
+    let p = plan(vec![fx.join("code")], &home, &sel);
+    let merged = fx.join("code/app-merged");
+    assert!(p.items.iter().any(|i| i.path == merged), "{:#?}", p.items);
+
+    let mut session = Command::new("sleep").arg("300").spawn().unwrap();
+    let dir = home.join(".claude/sessions");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join(format!("{}.json", session.id())),
+        serde_json::json!({"pid": session.id(), "cwd": merged}).to_string(),
+    )
+    .unwrap();
+
+    let trash = DirTrash::new(fx.join("fake-trash"));
+    let results = Executor::new(&trash, home.clone(), None)
+        .execute(&p, &mut |_, _, _| {})
+        .unwrap();
+    let r = outcome_of(&p, &results, &merged);
+    assert_eq!(r.outcome, Outcome::Skipped, "{r:?}");
+    assert!(r.message.contains("now ACTIVE"), "{r:?}");
+    assert!(r.message.contains("Claude Code session"), "{r:?}");
+    assert!(merged.is_dir());
+    session.kill().unwrap();
+    session.wait().unwrap();
 }
 
 fn worktrees_that_changed(tmp: &Path) {

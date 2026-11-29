@@ -195,10 +195,14 @@ lysosome worktrees --json | jq .summary  # machine-readable output
 
 | Status | Meaning |
 |---|---|
-| `REMOVABLE` | Idle `--days`+ (default 30), clean, and its commits are safe: merged into the default branch, fully pushed, or (with `gh`) its exact `HEAD` was squash-merged in a GitHub PR. |
-| `REVIEW` | Idle, but holding something that might matter: uncommitted changes, untracked files, a lock, or commits that exist nowhere else. The reason is shown underneath. |
+| `REMOVABLE` | Clean, unlocked, and its commits are safe. Merged work (merged into the default branch, or with `gh` its exact `HEAD` squash-merged in a GitHub PR) qualifies once it has been left alone a day, whatever `--days` says. Work that is only fully pushed needs to be idle `--days`+ (default 30). |
+| `REVIEW` | Idle, but holding something that might matter: uncommitted changes, untracked files, a lock, commits that exist nowhere else, or a nested worktree that isn't removable. The reason is shown underneath. |
 | `ORPHAN` | Its parent repository was moved or deleted, so git can no longer manage it. |
-| `ACTIVE` | Used recently. Hidden unless you pass `--all`. |
+| `ACTIVE` | Used recently, or a coding-agent session is still running in it (however long it has been idle). Hidden unless you pass `--all`. |
+
+**Live agent sessions.** A worktree (or project) that a running Claude Code session works in is always `ACTIVE`, even after days without a change: lysosome reads `~/.claude/sessions/*.json` (or `$CLAUDE_CONFIG_DIR/sessions`) and keeps every folder whose session process is still alive. A session at the root of a workspace worktree also keeps the sub-repo worktrees inside it (a session in a main checkout doesn't cover the worktrees below it). `clean` reads them again right before removing each worktree, so a session started after the scan also protects its folder.
+
+**Multi-repo workspaces.** A worktree that holds other linked worktrees (one per sub-repo, as a `WorktreeCreate` hook makes at a workspace root) is `REMOVABLE` only when every nested one is. `clean` re-checks each nested worktree, removes it with `git worktree remove` through its own repository, then removes the outer one.
 
 "Idle" is the newest of the worktree's git index / `HEAD` / reflog timestamps and its last commit. **ARTIFACTS** is the space in git-ignored build and dependency folders (`node_modules`, `target`, `.venv`, `dist`, ...) inside the worktree. You can strip those even from worktrees you keep.
 
@@ -452,7 +456,7 @@ These are non-negotiable. Breaking any of them is a release-blocking bug.
 
 1. **Scanning never modifies anything.** No writes, no index refresh, no lock files. Every git call uses `git --no-optional-locks`. A test snapshots every file's mtime and hash before and after a scan.
 2. **Timestamps are read before git runs**, so git can never skew "last used".
-3. **Never remove or suggest removing a worktree** that has uncommitted changes or untracked files, is locked, or has commits that are neither merged into the default branch nor pushed. (A squash merge counts as merged only when `gh` shows a PR merged into the default branch whose head contains `HEAD`, re-verified right before removal.)
+3. **Never remove or suggest removing a worktree** that has uncommitted changes or untracked files, is locked, or has commits that are neither merged into the default branch nor pushed. (A squash merge counts as merged only when `gh` shows a PR merged into the default branch whose head contains `HEAD`, re-verified right before removal.) A worktree with a running agent session in it is never removed.
 4. **A folder only counts as an artifact if git ignores it** (`git check-ignore`). Tracked source is never called junk.
 5. **Deletion goes to the Trash by default**, uses each tool's own cleanup command (`git worktree remove`, `docker builder prune`, `brew cleanup`, ...), defaults to dry-run, and re-checks every item right before acting (see [Clean up safely](#clean-up-safely)).
 6. **Symlinks are never followed** during walks or size calculations.

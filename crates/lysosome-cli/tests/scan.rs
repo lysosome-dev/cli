@@ -541,8 +541,17 @@ fn days_window_and_profile() {
     ]);
     let report: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(report["dormant_after_days"], 100000);
-    assert!(findings(&report).iter().all(|f| f["status"] == "ACTIVE"));
-    assert_eq!(report["summary"]["reclaimable_bytes"], 0);
+    // Only merged worktrees ignore the threshold.
+    let mut merged_bytes = 0;
+    for f in findings(&report) {
+        if f["kind"] == "worktree" && f["reason"].as_str().unwrap().contains("merged into") {
+            assert_eq!(f["status"], "REMOVABLE", "{f}");
+            merged_bytes += f["size_bytes"].as_u64().unwrap();
+        } else {
+            assert_eq!(f["status"], "ACTIVE", "{f}");
+        }
+    }
+    assert_eq!(report["summary"]["reclaimable_bytes"], merged_bytes);
     let err = String::from_utf8(out.stderr).unwrap();
     for needle in ["walk", "git", "size", "artifacts", "detectors", "worktrees"] {
         assert!(err.contains(needle), "profile missing {needle}: {err}");

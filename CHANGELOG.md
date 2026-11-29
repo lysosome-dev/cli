@@ -7,6 +7,19 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Security
+
+- **Worktrees with a running coding-agent session are never removed.** On
+  2026-11-29, `clean --worktrees --days 3` removed two clean, pushed
+  worktrees whose Claude Code sessions had sat idle for 5 days but were
+  still running; nothing was lost, but those sessions were left pointing at
+  a missing folder. lysosome now reads Claude Code's session records
+  (`~/.claude/sessions/*.json`, or `$CLAUDE_CONFIG_DIR/sessions`) and treats
+  every worktree or project that a live session works in as `ACTIVE`,
+  whatever its idle time (`details.live_session`). `clean` reads them again
+  right before each worktree, worktree-artifact or project-artifact item, so
+  a session started after the scan also keeps its folder.
+
 ### Added
 
 - `integrations/`: copy-paste recipes, each with a two-minute README. A
@@ -15,6 +28,18 @@ All notable changes to this project are documented here. The format follows
   tier hourly and warns when free space is low. MCP configs cover Claude Code,
   Claude Desktop, Cursor and Codex. Every recipe goes through `lysosome clean`
   and its re-checks.
+- Merged worktrees are `REMOVABLE` at any age: clean, unlocked and merged
+  into the default branch (or squash-merged per `gh`), once left alone a
+  day. `--days` now only protects work that isn't merged. In the dogfood
+  run that found this, the default 30-day scan called all 494 worktrees
+  `ACTIVE` while 57 of them (67 GB) were merged and done.
+- Multi-repo workspace worktrees (one linked worktree per sub-repo inside a
+  workspace worktree) are `REMOVABLE` when every nested worktree is
+  (`details.nested_worktrees`), and `REVIEW` naming the one that isn't.
+  `clean` re-checks each nested worktree, removes it through its own
+  repository, then removes the outer one. Before, they were skipped with "it
+  contains a git checkout (cli/.git inside)".
+
 - `lysosome mcp`: a Model Context Protocol server on stdio, so Cursor, Codex,
   Claude Code and other agents can call `scan`, `worktrees`, `caches` and
   `clean` (#57). Results are the same versioned JSON as `--json`. `clean` is
