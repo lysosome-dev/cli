@@ -63,7 +63,7 @@
     "bytes": { "type": "integer", "minimum": 0 },
     "tier": { "enum": ["regenerable", "regenerable_expensive", "review"] },
     "category": {
-      "enum": ["worktrees", "artifacts", "ai_models", "xcode", "package_caches", "containers", "editors", "android"]
+      "enum": ["worktrees", "artifacts", "ai_models", "xcode", "package_caches", "containers", "editors", "android", "app_caches"]
     },
     "count": {
       "type": "object",

@@ -51,7 +51,8 @@
         "package_caches",
         "containers",
         "editors",
-        "android"
+        "android",
+        "app_caches"
       ]
     },
     "cleanup": {
@@ -163,10 +164,10 @@
           }
         },
         {
-          "description": "System findings (caches, AI models, containers, Xcode, Android, editors) are named.",
+          "description": "System findings (caches, AI models, containers, Xcode, Android, editors, app caches) are named.",
           "if": {
             "properties": {
-              "category": { "enum": ["ai_models", "xcode", "package_caches", "containers", "editors", "android"] }
+              "category": { "enum": ["ai_models", "xcode", "package_caches", "containers", "editors", "android", "app_caches"] }
             }
           },
           "then": { "properties": { "details": { "$ref": "#/$defs/system_details" } } }

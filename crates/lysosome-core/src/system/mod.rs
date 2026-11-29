@@ -33,6 +33,7 @@ use crate::size::Sizer;
 
 mod ai;
 mod android;
+mod apps;
 mod containers;
 mod editors;
 mod packages;
@@ -162,6 +163,7 @@ pub fn detectors_with(env: Arc<SystemEnv>) -> Vec<Box<dyn Detector>> {
     table.extend(packages::TABLE);
     table.extend(android::TABLE);
     table.extend(editors::TABLE);
+    table.extend(apps::TABLE);
     table
         .into_iter()
         .map(|(id, category, scan)| {

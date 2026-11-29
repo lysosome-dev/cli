@@ -26,6 +26,22 @@ All notable changes to this project are documented here. The format follows
   the Trash. `summary.planned_bytes_is_upper_bound` says when the plan's
   total is an "up to" (e.g. `pnpm store prune`). Additive: `schema_version`
   stays 1, and `freed_bytes` keeps its meaning.
+- Home-folder finders for space no dev tool owns. A new category
+  `app_caches` (additive; `summary.by_category` gains the key) holds
+  `app-cache` (each `~/Library/Caches` folder, or `~/.cache` on Linux, that
+  no other detector reports), `browser-cache` (Chromium profile caches of
+  Chrome, Brave, Edge, Arc, Chromium and Vivaldi: only `Cache`, `Code
+  Cache`, `GPUCache`, Dawn and Service Worker caches, never profile data),
+  `electron-cache` (Slack, Discord, Teams, Notion, Figma, Postman, Obsidian,
+  Claude, Spotify) and `container-cache` (macOS sandboxed apps'
+  `Data/Library/Caches`). All are `regenerable` and go to the Trash;
+  folders under 10 MB are left out, and anything written in the last day is
+  `ACTIVE` (quit the app first). Containers gains `docker-scout-cache`
+  (`~/.docker/scout`, cleaned with `docker scout cache prune --sboms`) and
+  `docker-disk-image`: Docker Desktop's `Docker.raw`, reported as `REVIEW`
+  with the space it holds beyond what `docker system df` says Docker uses
+  (`details.image_bytes`, `details.docker_used_bytes`), so it never double
+  counts the images listed above. lysosome never touches `Docker.raw`.
 
 ### Fixed
 
