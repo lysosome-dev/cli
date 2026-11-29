@@ -27,7 +27,8 @@ worktrees, git-ignored build output of idle projects, package caches, AI models,
 Docker, Xcode) and labels every item by safety tier. scan, worktrees and caches \
 are read-only. clean is a dry run unless you pass confirm: true together with the \
 exact item ids (from a scan or a clean dry run) in only. Files go to the Trash, \
-every item is re-checked right before acting, and REVIEW items are never cleaned. \
+which frees no disk until it is emptied: a clean result's summary.trashed_bytes \
+says how much is still there, so tell the user to empty the Trash. Every item is re-checked right before acting, and REVIEW items are never cleaned. \
 Pass roots to keep scans fast; without roots the whole home folder is walked.";
 
 #[derive(Debug, Clone, Args)]

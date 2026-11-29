@@ -513,6 +513,50 @@ fn commands_run_without_a_shell_and_failures_are_reported() {
     assert!(missing.message.contains("no longer on PATH"));
 }
 
+/// `bun pm cache rm` exits 1 ("No package.json was found ... Run bun init")
+/// unless its folder holds a package.json, wherever `lysosome` was started.
+/// Commands run in a scratch folder, which bun gets a stub package.json in.
+#[test]
+fn commands_run_in_a_scratch_folder_and_bun_gets_a_project() {
+    use std::os::unix::fs::PermissionsExt;
+    let t = tempfile::tempdir().unwrap();
+    let base = t.path().canonicalize().unwrap();
+    let bin = base.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let marker = base.join("cwd");
+    let bun = bin.join("bun");
+    std::fs::write(
+        &bun,
+        format!(
+            "#!/bin/sh\npwd -P > '{}'\nif [ ! -f package.json ]; then\n  echo 'error: No package.json was found for directory' >&2\n  echo 'note: Run \"bun init\" to initialize a project' >&2\n  exit 1\nfi\necho \"Cleared 'bun install' cache\"\n",
+            marker.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&bun, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut f = cache_cmd("bun-cache", Tier::Regenerable, 9);
+    f.cleanup = Some(Cleanup::command(vec![
+        "bun".into(),
+        "pm".into(),
+        "cache".into(),
+        "rm".into(),
+    ]));
+    let p = plan(&[f], &Selection::default(), PlanOptions::default());
+    let trash = DirTrash::new(base.join("t"));
+    let mut ex = Executor::new(&trash, base.join("home"), None);
+    ex.path_env = Some(bin.as_os_str().to_owned());
+    let r = &ex.execute(&p, &mut |_, _, _| {}).unwrap()[0];
+    assert_eq!(r.outcome, Outcome::Done, "{r:?}");
+    assert_eq!(r.message, "Cleared 'bun install' cache");
+    let ran_in = PathBuf::from(std::fs::read_to_string(&marker).unwrap().trim());
+    assert_ne!(
+        ran_in,
+        std::env::current_dir().unwrap().canonicalize().unwrap(),
+        "never in the caller's folder"
+    );
+    assert!(!ran_in.exists(), "the scratch folder is removed afterwards");
+}
+
 /// Moves a real folder to the real system Trash. Opt-in so CI and normal test
 /// runs never litter anyone's Trash: `LYSOSOME_TEST_REAL_TRASH=1 cargo test
 /// -p lysosome-core real_trash -- --nocapture`. Prints where the item went;

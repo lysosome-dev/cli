@@ -82,7 +82,124 @@ fn state_changed_since_the_scan_is_skipped_with_a_reason() {
     let tmp = tempfile::tempdir().unwrap();
     worktrees_that_changed(tmp.path());
     artifacts_that_changed(tmp.path());
+    own_changes_are_not_activity(tmp.path());
     squash_merged_worktrees_are_reverified(tmp.path());
+}
+
+/// Like the macOS Trash: moving an item also rewrites its folder's
+/// `.DS_Store`. `edit_when` simulates the user editing the project (a new
+/// untracked file) while that path is being trashed.
+struct FinderLikeTrash {
+    inner: DirTrash,
+    edit_when: Option<(PathBuf, PathBuf)>,
+}
+
+impl clean::Trasher for FinderLikeTrash {
+    fn trash(&self, path: &Path) -> Result<String, String> {
+        let r = self.inner.trash(path)?;
+        fs::write(path.parent().unwrap().join(".DS_Store"), "finder").unwrap();
+        if let Some((when, file)) = &self.edit_when {
+            if when == path {
+                fs::write(file, "real work").unwrap();
+            }
+        }
+        Ok(r)
+    }
+}
+
+/// Cleaning one artifact of an idle project must not make the project look
+/// "used recently" to the re-check of its next artifact: the Trash bumps
+/// the folder's mtime and rewrites an (untracked) `.DS_Store`. A real edit
+/// made during the run still counts.
+fn own_changes_are_not_activity(tmp: &Path) {
+    let fx = fixture(&tmp.join("own"), "make_projects.sh");
+    let home = fx.join("home");
+    let code = fx.join("finder-code");
+    let repo = code.join("app");
+    let script = r#"set -e
+R="$1"
+mkdir -p "$R"
+git init -q "$R"
+printf 'node_modules/\ndist/\n' > "$R/.gitignore"
+printf '# app\n' > "$R/README.md"
+git -C "$R" add .gitignore README.md
+GIT_AUTHOR_DATE=2020-01-01T12:00:00+0000 GIT_COMMITTER_DATE=2020-01-01T12:00:00+0000 git -C "$R" commit -qm init
+mkdir -p "$R/node_modules/a" "$R/dist" "$R/tools/node_modules/b"
+echo x > "$R/node_modules/a/f"; echo x > "$R/dist/f"; echo x > "$R/tools/node_modules/b/f"
+echo old > "$R/tools/old.txt"; echo finder > "$R/.DS_Store"; echo finder > "$R/tools/.DS_Store"
+find "$R" -path "$R/.git" -prune -o -exec touch -h -t 202001011200 {} +
+for f in index HEAD logs/HEAD; do touch -t 202001011200 "$R/.git/$f"; done
+"#;
+    let out = Command::new("bash")
+        .args(["-c", script, "bash"])
+        .arg(&repo)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let sel = Selection {
+        scopes: [Scope::Artifacts].into_iter().collect(),
+        tiers: [Tier::Regenerable, Tier::RegenerableExpensive]
+            .into_iter()
+            .collect(),
+        ..Selection::default()
+    };
+    let targets = [
+        repo.join("node_modules"),
+        repo.join("dist"),
+        repo.join("tools/node_modules"),
+    ];
+    let p = plan(vec![code.clone()], &home, &sel);
+    assert_eq!(p.items.len(), 3, "{:#?}", p.items);
+
+    // Every artifact of the idle project goes in one run.
+    let backup = fx.join("backup");
+    let cp = Command::new("cp")
+        .arg("-Rp")
+        .arg(&repo)
+        .arg(&backup)
+        .status()
+        .unwrap();
+    assert!(cp.success());
+    let trash = FinderLikeTrash {
+        inner: DirTrash::new(fx.join("fake-trash-own")),
+        edit_when: None,
+    };
+    let results = Executor::new(&trash, home.clone(), None)
+        .execute(&p, &mut |_, _, _| {})
+        .unwrap();
+    for t in &targets {
+        let r = outcome_of(&p, &results, t);
+        assert_eq!(r.outcome, Outcome::Done, "{}: {r:?}", t.display());
+        assert!(!t.exists());
+    }
+
+    // Same project again, but the user edits it while the first item goes:
+    // the rest are kept.
+    fs::remove_dir_all(&repo).unwrap();
+    fs::rename(&backup, &repo).unwrap();
+    let first = p.items[0].path.clone();
+    let trash = FinderLikeTrash {
+        inner: DirTrash::new(fx.join("fake-trash-own2")),
+        edit_when: Some((first.clone(), repo.join("tools/new.txt"))),
+    };
+    let results = Executor::new(&trash, home.clone(), None)
+        .execute(&p, &mut |_, _, _| {})
+        .unwrap();
+    assert_eq!(results[0].outcome, Outcome::Done, "{:?}", results[0]);
+    for (item, r) in p.items.iter().zip(&results).skip(1) {
+        assert_eq!(
+            r.outcome,
+            Outcome::Skipped,
+            "{}: {r:?}",
+            item.path.display()
+        );
+        assert!(r.message.contains("used recently"), "{r:?}");
+        assert!(item.path.is_dir());
+    }
 }
 
 fn worktrees_that_changed(tmp: &Path) {

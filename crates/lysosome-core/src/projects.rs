@@ -497,9 +497,17 @@ struct RepoArtifacts {
     status_failed: bool,
 }
 
+/// mtimes that a `clean` run itself caused, keyed by path, holding the value
+/// each had right before that run first touched it (0 = it didn't exist).
+/// Moving a folder to the Trash bumps its parent folder's mtime, and on macOS
+/// rewrites the parent's `.DS_Store`; without this, the first artifact cleaned
+/// in a dormant project would make the project look "used recently" to the
+/// re-check of the next one.
+pub(crate) type OwnMtimes = HashMap<PathBuf, f64>;
+
 /// Newest mtime of the files `git status` reports as changed or untracked
-/// (0 if none). `None` if `git status` failed.
-fn worktree_changes_secs(git: &Git, repo: &Path) -> Option<f64> {
+/// (0 if none). `None` if `git status` failed. `own`: see [`OwnMtimes`].
+fn worktree_changes_secs(git: &Git, repo: &Path, own: &OwnMtimes) -> Option<f64> {
     let out = git.run(
         repo,
         [
@@ -531,15 +539,15 @@ fn worktree_changes_secs(git: &Git, repo: &Path) -> Option<f64> {
         };
         let abs = repo.join(std::ffi::OsStr::from_bytes(path));
         newest = newest.max(if is_dir {
-            newest_inside(&abs)
+            newest_inside(&abs, own)
         } else {
-            match mtime_nofollow(&abs) {
+            match mtime(&abs, own) {
                 // Deleted (or renamed away): the deletion touched its folder.
                 0.0 => abs
                     .ancestors()
                     .skip(1)
                     .take_while(|a| a.starts_with(repo))
-                    .map(mtime_nofollow)
+                    .map(|a| mtime(a, own))
                     .find(|t| *t > 0.0)
                     .unwrap_or(0.0),
                 t => t,
@@ -549,8 +557,17 @@ fn worktree_changes_secs(git: &Git, repo: &Path) -> Option<f64> {
     Some(newest)
 }
 
+/// [`mtime_nofollow`], except that a change this clean run made itself
+/// counts as the value from before it.
+fn mtime(p: &Path, own: &OwnMtimes) -> f64 {
+    match own.get(p) {
+        Some(&before) => before,
+        None => mtime_nofollow(p),
+    }
+}
+
 /// mtime without following symlinks; 0 if unreadable (e.g. a deleted file).
-fn mtime_nofollow(p: &Path) -> f64 {
+pub(crate) fn mtime_nofollow(p: &Path) -> f64 {
     fs::symlink_metadata(p)
         .and_then(|m| m.modified())
         .ok()
@@ -564,8 +581,8 @@ const UNTRACKED_SCAN_BUDGET: usize = 20_000;
 /// Newest mtime of anything inside an untracked folder (editing a file
 /// doesn't touch its folder's mtime). Symlinks aren't followed. If the folder
 /// is too big to inspect, returns `f64::MAX` ("assume it's in use").
-fn newest_inside(dir: &Path) -> f64 {
-    let mut newest = mtime_nofollow(dir);
+fn newest_inside(dir: &Path, own: &OwnMtimes) -> f64 {
+    let mut newest = mtime(dir, own);
     let mut stack = vec![dir.to_path_buf()];
     let mut seen = 0usize;
     while let Some(d) = stack.pop() {
@@ -576,7 +593,7 @@ fn newest_inside(dir: &Path) -> f64 {
                 return f64::MAX;
             }
             let p = e.path();
-            newest = newest.max(mtime_nofollow(&p));
+            newest = newest.max(mtime(&p, own));
             let name = e.file_name();
             // Don't descend into dependency/build folders or nested repos:
             // their churn isn't the user's edits, and they can be huge.
@@ -659,7 +676,7 @@ fn analyze_repos(
                     let mut status_failed = false;
                     // Only a dormant-looking repo needs the (costlier) dirty check.
                     if matches!(idle(activity, opts.now).0, Some(d) if d >= threshold) {
-                        match worktree_changes_secs(git, repo) {
+                        match worktree_changes_secs(git, repo, &OwnMtimes::new()) {
                             // Clamp: "too big to inspect" (f64::MAX) and future
                             // mtimes mean "in use now".
                             Some(changed) => activity = activity.max(changed.min(now_secs)),
@@ -802,12 +819,14 @@ fn contains_repo(repo_roots: &BTreeSet<PathBuf>, dir: &Path) -> bool {
 
 /// Re-derive a main repository's status with the scan's rules (used by
 /// `clean` right before acting). Unlike the scan, the dirty check always runs,
-/// so edits made since the scan count as activity.
+/// so edits made since the scan count as activity. `own`: changes the
+/// running clean made itself ([`OwnMtimes`]), which are not activity.
 pub(crate) fn repo_status(
     git: &Git,
     repo: &Path,
     now: SystemTime,
     dormant_after_days: u64,
+    own: &OwnMtimes,
 ) -> (Status, String) {
     // Safety rule 2: timestamps before any git process.
     let stamp = git_stamp_secs(&repo.join(".git"));
@@ -815,7 +834,7 @@ pub(crate) fn repo_status(
     let now_secs = now
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0.0, |d| d.as_secs_f64());
-    match worktree_changes_secs(git, repo) {
+    match worktree_changes_secs(git, repo, own) {
         Some(changed) => activity = activity.max(changed.min(now_secs)),
         None => return (Status::Review, "could not read git status".into()),
     }

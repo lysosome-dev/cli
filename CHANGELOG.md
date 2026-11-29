@@ -14,6 +14,24 @@ All notable changes to this project are documented here. The format follows
   `clean` (#57). Results are the same versioned JSON as `--json`. `clean` is
   a dry run unless the call passes `confirm: true` with exact item ids;
   `--permanent` isn't reachable, and cleanups are logged with actor `mcp`.
+- `clean --json` results and summary have `trashed_bytes`: the part of
+  `freed_bytes` that went to the Trash and still uses disk until it is
+  emptied. The human summary says how much is free now and how much is in
+  the Trash. `summary.planned_bytes_is_upper_bound` says when the plan's
+  total is an "up to" (e.g. `pnpm store prune`). Additive: `schema_version`
+  stays 1, and `freed_bytes` keeps its meaning.
+
+### Fixed
+
+- Cleaning several artifact folders of one idle project in one run cleans
+  them all. Moving the first to the Trash bumped its folder's mtime and (on
+  macOS) rewrote an untracked `.DS_Store`, so the re-check of the next one
+  saw "the project was used recently" and skipped it. Changes the run made
+  itself no longer count as use; real edits during the run still do.
+- The bun cache cleanup (`bun pm cache rm`) no longer fails with "No
+  package.json was found": cleanup commands now run in an empty scratch
+  folder (never the folder `lysosome` was started from), with a stub
+  `package.json` for bun.
 
 ### Changed
 

@@ -1,6 +1,7 @@
 //! Carry out a [`Plan`]: re-check, act, log. Items are handled one at a time,
 //! in plan order; a failure is recorded and the next item still runs.
 
+use std::cell::RefCell;
 use std::ffi::OsString;
 use std::fmt::Write as _;
 use std::fs;
@@ -16,6 +17,7 @@ use super::recheck::{self, Ctx};
 use super::{worktree_remove_argv, ActionKind, Guard, Plan, PlanItem};
 use crate::git::{Git, REPO_ENV_VARS};
 use crate::model::Status;
+use crate::projects::OwnMtimes;
 use crate::worktree::discover;
 use crate::worktree::gh::Gh;
 
@@ -193,8 +195,15 @@ pub enum Outcome {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ItemResult {
     pub outcome: Outcome,
-    /// Bytes freed (measured right before acting where possible).
+    /// Bytes removed from where they were (measured right before acting
+    /// where possible). Includes [`ItemResult::trashed_bytes`]: moving to the
+    /// Trash takes an item out of the way but frees no disk space until the
+    /// Trash is emptied.
     pub freed_bytes: u64,
+    /// The part of `freed_bytes` that went to the Trash (or the
+    /// `LYSOSOME_TRASH_DIR` folder) and so still takes up disk space.
+    /// `freed_bytes - trashed_bytes` is free right now.
+    pub trashed_bytes: u64,
     /// Where it went: `Trash`, a trash folder path, `deleted permanently`,
     /// `git worktree remove`, `command`.
     pub destination: Option<String>,
@@ -219,6 +228,7 @@ impl ItemResult {
         ItemResult {
             outcome: Outcome::Skipped,
             freed_bytes: 0,
+            trashed_bytes: 0,
             destination: None,
             message: reason.into(),
             trashed: Vec::new(),
@@ -229,6 +239,7 @@ impl ItemResult {
         ItemResult {
             outcome: Outcome::Failed,
             freed_bytes: 0,
+            trashed_bytes: 0,
             destination: dest,
             message: msg.into(),
             trashed: Vec::new(),
@@ -244,6 +255,7 @@ impl ItemResult {
         ItemResult {
             outcome: Outcome::Done,
             freed_bytes: freed,
+            trashed_bytes: 0,
             destination: Some(dest.into()),
             message: msg.into(),
             trashed: Vec::new(),
@@ -309,6 +321,7 @@ impl<'a> Executor<'a> {
                 }
                 g
             });
+        let own = RefCell::new(OwnMtimes::new());
         let mut results = Vec::with_capacity(plan.items.len());
         let mut log_broken: Option<String> = None;
         for (i, item) in plan.items.iter().enumerate() {
@@ -334,6 +347,7 @@ impl<'a> Executor<'a> {
                 }
                 None => {
                     let ctx = Ctx {
+                        own: &own,
                         git: git.as_ref(),
                         home: &self.home,
                         dormant_after_days: self.dormant_after_days,
@@ -440,7 +454,7 @@ impl<'a> Executor<'a> {
                 recheck::still_ignored(ctx, worktree, path)
                     .map_err(|e| format!("changed since scan: {e}"))?;
                 let size = self.checked_size(path)?;
-                Ok(self.dispose(item.action, &[(path.clone(), size)]))
+                Ok(self.dispose(ctx, item.action, &[(path.clone(), size)]))
             }
             Guard::RepoArtifact { project } => {
                 recheck::protected(path, ctx.home)?;
@@ -468,7 +482,7 @@ impl<'a> Executor<'a> {
                     });
                 }
                 let size = self.checked_size(path)?;
-                Ok(self.dispose(item.action, &[(path.clone(), size)]))
+                Ok(self.dispose(ctx, item.action, &[(path.clone(), size)]))
             }
             Guard::Paths { parents } => {
                 let mut todo = Vec::new();
@@ -493,7 +507,7 @@ impl<'a> Executor<'a> {
                 if todo.is_empty() {
                     return Err("already gone".into());
                 }
-                Ok(self.dispose(item.action, &todo))
+                Ok(self.dispose(ctx, item.action, &todo))
             }
             Guard::Command { existing_path } => {
                 if item.action != ActionKind::Command || item.command.is_empty() {
@@ -520,7 +534,10 @@ impl<'a> Executor<'a> {
         recheck::inspect_tree(path, true).map_err(|e| format!("changed since scan: {e}"))
     }
 
-    fn dispose(&self, action: ActionKind, targets: &[(PathBuf, u64)]) -> ItemResult {
+    fn dispose(&self, ctx: &Ctx<'_>, action: ActionKind, targets: &[(PathBuf, u64)]) -> ItemResult {
+        for (p, _) in targets {
+            note_own(ctx, p);
+        }
         let mut freed = 0;
         let mut dests = Vec::new();
         let mut errors = Vec::new();
@@ -551,6 +568,12 @@ impl<'a> Executor<'a> {
             }
         }
         let dest = (!dests.is_empty()).then(|| dests.join(", "));
+        // Still on disk until the Trash is emptied.
+        let trashed_bytes = if action == ActionKind::Trash {
+            freed
+        } else {
+            0
+        };
         if errors.is_empty() {
             let msg = match action {
                 ActionKind::Delete => "deleted permanently".to_string(),
@@ -558,11 +581,13 @@ impl<'a> Executor<'a> {
             };
             let mut r = ItemResult::done(freed, dest.unwrap_or_default(), msg);
             r.trashed = trashed;
+            r.trashed_bytes = trashed_bytes;
             r
         } else {
             let mut r = ItemResult::fail(dest, errors.join("; "));
             r.freed_bytes = freed;
             r.trashed = trashed;
+            r.trashed_bytes = trashed_bytes;
             r
         }
     }
@@ -627,6 +652,7 @@ impl<'a> Executor<'a> {
         // clone inside an ignored folder), unreadable, or a mount.
         let total =
             recheck::inspect_worktree(path).map_err(|e| format!("kept the worktree: {e}"))?;
+        note_own(ctx, path);
         // `git worktree remove` deletes ignored files outright. Move the ones
         // that aren't build output to the Trash first (unless --permanent).
         let mut rescued: Vec<PathBuf> = Vec::new();
@@ -789,17 +815,26 @@ impl<'a> Executor<'a> {
             .iter()
             .map(|(k, v)| (OsString::from(k), OsString::from(v)))
             .collect();
+        // Never in the user's current folder (its package.json or toolchain
+        // pins would steer the tool): in a fresh scratch folder.
+        let scratch = match ScratchDir::new(&argv[0]) {
+            Ok(d) => d,
+            Err(e) => {
+                return ItemResult::fail(dest, format!("could not make a scratch folder: {e}"))
+            }
+        };
         let out = match process::run(&Proc {
             program,
             args: &argv[1..],
             env: &env,
             env_remove: &[],
-            cwd: None,
+            cwd: Some(&scratch.0),
             timeout: self.command_timeout,
         }) {
             Ok(o) => o,
             Err(e) => return ItemResult::fail(dest, format!("could not run `{}`: {e}", argv[0])),
         };
+        drop(scratch);
         if out.timed_out {
             return ItemResult::fail(
                 dest,
@@ -839,6 +874,60 @@ impl<'a> Executor<'a> {
             "command",
             if s.is_empty() { "ok".to_string() } else { s },
         )
+    }
+}
+
+/// An empty folder that cleanup commands run in, removed afterwards.
+struct ScratchDir(PathBuf);
+
+impl ScratchDir {
+    fn new(argv0: &str) -> std::io::Result<Self> {
+        static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let stamp = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        // `create_dir`, not `create_dir_all`: never reuse an existing folder.
+        let mut tries = 0;
+        let dir = loop {
+            let dir = std::env::temp_dir().join(format!(
+                "{}-cmd-{}-{stamp}-{}",
+                crate::TOOL_NAME,
+                std::process::id(),
+                SEQ.fetch_add(1, Ordering::Relaxed)
+            ));
+            match fs::create_dir(&dir) {
+                Ok(()) => break dir,
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && tries < 16 => {
+                    tries += 1;
+                }
+                Err(e) => return Err(e),
+            }
+        };
+        let d = ScratchDir(dir);
+        // `bun pm cache rm` refuses to run outside a project ("No package.json
+        // was found"), even though it clears the global cache.
+        if Path::new(argv0).file_name().is_some_and(|n| n == "bun") {
+            fs::write(d.0.join("package.json"), "{}\n")?;
+        }
+        Ok(d)
+    }
+}
+
+impl Drop for ScratchDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Before removing `path`, remember what its folder's mtime and `.DS_Store`
+/// were (the first time only), so the removal itself never reads as activity
+/// to later re-checks in this run ([`OwnMtimes`]).
+fn note_own(ctx: &Ctx<'_>, path: &Path) {
+    let Some(parent) = path.parent() else { return };
+    let mut own = ctx.own.borrow_mut();
+    for p in [parent.to_path_buf(), parent.join(".DS_Store")] {
+        own.entry(p)
+            .or_insert_with_key(|p| crate::projects::mtime_nofollow(p));
     }
 }
 
