@@ -24,6 +24,11 @@
 //! * Anything else (no `gh`, not signed in, a timeout, no GitHub remote, no
 //!   merged PR) leaves the classification untouched.
 //!
+//! A young (`ACTIVE`) candidate whose every commit is on a remote-tracking
+//! ref is also asked `gh pr list --state open --head <branch>`: no open PR
+//! from the repository itself makes it `REMOVABLE` ("clean, every commit on
+//! a remote, no open PR"); an open one keeps it `ACTIVE` and names the PR.
+//!
 //! Only worktrees that are `REVIEW` *solely* because of commit safety are
 //! looked up ([`super::classify::commit_safety_only`]). `gh` runs through the
 //! same sandboxed runner as every other tool ([`crate::system::tools`]): from
@@ -90,6 +95,13 @@ pub(crate) struct Pr {
 pub(crate) enum Verdict {
     /// HEAD is the head of a merged PR: `REMOVABLE`.
     SquashMerged(MergedPr),
+    /// Every commit is on a remote-tracking ref and the branch has no open
+    /// PR: nothing in it is still being worked on, so it is `REMOVABLE`
+    /// whatever its age.
+    PushedNoOpenPr,
+    /// Every commit is on a remote, but this PR from the branch is still
+    /// open: stays as it is, with this reason.
+    OpenPr(u64),
     /// A PR from this branch was merged, but HEAD isn't its head: stays
     /// `REVIEW` with this reason.
     MergedEarlier(String),
@@ -104,6 +116,8 @@ impl Verdict {
     pub fn reason(&self) -> Option<String> {
         match self {
             Verdict::SquashMerged(pr) => Some(squash_reason(pr.number)),
+            Verdict::PushedNoOpenPr => Some(PUSHED_NO_OPEN_PR.into()),
+            Verdict::OpenPr(n) => Some(format!("clean and pushed, but PR #{n} is open")),
             Verdict::MergedEarlier(r) => Some(r.clone()),
             Verdict::Unknown | Verdict::Unavailable(_) => None,
         }
@@ -115,8 +129,15 @@ pub fn squash_reason(number: u64) -> String {
     format!("clean, squash-merged in PR #{number}")
 }
 
+/// Reason for [`Verdict::PushedNoOpenPr`].
+pub const PUSHED_NO_OPEN_PR: &str = "clean, every commit on a remote, no open PR";
+
 /// Merged PRs of one (repo, branch), computed once (`None`: gh failed).
 type PrCell = Arc<OnceLock<Option<Vec<Pr>>>>;
+
+/// Open PRs of one (repo, branch) as `(number, head owner)`, computed once
+/// (`None`: gh failed).
+type OpenCell = Arc<OnceLock<Option<Vec<(u64, String)>>>>;
 
 /// `(default branch, owner)` of one repo, computed once (`None`: gh failed).
 type RepoCell = Arc<OnceLock<Option<(String, String)>>>;
@@ -128,6 +149,8 @@ pub struct Gh {
     tools: Tools,
     /// (repo, branch) -> merged PRs (None: gh failed).
     prs: Mutex<HashMap<(String, String), PrCell>>,
+    /// (repo, branch) -> open PRs (None: gh failed).
+    open: Mutex<HashMap<(String, String), OpenCell>>,
     /// repo -> (default branch, current owner) (None: gh failed).
     repo_info: Mutex<HashMap<String, RepoCell>>,
     /// Hosts gh couldn't reach this run (offline, captive portal, signed
@@ -167,6 +190,7 @@ impl Gh {
         Some(Gh {
             tools,
             prs: Mutex::default(),
+            open: Mutex::default(),
             repo_info: Mutex::default(),
             down: Mutex::default(),
             calls: AtomicU64::new(0),
@@ -226,8 +250,39 @@ impl Gh {
         .clone()
     }
 
-    /// Ask GitHub about the worktree at `wt` on `branch`.
-    pub(crate) fn verdict(&self, git: &Git, wt: &Path, branch: &str) -> Verdict {
+    /// Open PRs whose head branch is `branch` in `repo`.
+    fn open_prs(&self, repo: &str, branch: &str) -> Option<Vec<(u64, String)>> {
+        let cell = {
+            let mut m = self.open.lock().unwrap_or_else(|e| e.into_inner());
+            m.entry((repo.to_string(), branch.to_string()))
+                .or_default()
+                .clone()
+        };
+        cell.get_or_init(|| {
+            let out = self.run(&[
+                "pr",
+                "list",
+                "--repo",
+                repo,
+                "--state",
+                "open",
+                "--head",
+                branch,
+                "--limit",
+                "100",
+                "--json",
+                "number,headRepositoryOwner",
+            ])?;
+            parse_open_prs(&out)
+        })
+        .clone()
+    }
+
+    /// Ask GitHub about the worktree at `wt` on `branch`. `on_remote`: every
+    /// commit on HEAD is on a remote-tracking ref, so the branch having no
+    /// open PR is enough ([`Verdict::PushedNoOpenPr`]) when no merged PR
+    /// vouches for HEAD.
+    pub(crate) fn verdict(&self, git: &Git, wt: &Path, branch: &str, on_remote: bool) -> Verdict {
         if branch.is_empty() || branch.starts_with('(') {
             return Verdict::Unknown;
         }
@@ -269,69 +324,92 @@ impl Gh {
             return Verdict::Unavailable(format!("gh could not list {repo}'s merged PRs"));
         };
         let prs = relevant(prs, &base, &owner);
-        match decide(&head, &prs) {
-            Decision::Squash(pr) => Verdict::SquashMerged(MergedPr {
-                number: pr.number,
-                url: pr.url.clone(),
-            }),
-            // The PR got more commits after this checkout: every local
-            // commit is in what was merged.
-            Decision::Other(pr)
-                if is_sha(&pr.head)
-                    && git
-                        .run(wt, ["merge-base", "--is-ancestor", "HEAD", &pr.head])
-                        .success =>
-            {
-                Verdict::SquashMerged(MergedPr {
-                    number: pr.number,
-                    url: pr.url.clone(),
-                })
-            }
-            Decision::Other(pr) => {
-                let ancestor = is_sha(&pr.head)
-                    && git
-                        .run(wt, ["merge-base", "--is-ancestor", &pr.head, "HEAD"])
-                        .success;
-                let after = ancestor
-                    .then(|| {
-                        git.run(wt, ["rev-list", "--count", &format!("{}..HEAD", pr.head)])
-                            .text()
-                            .parse::<u64>()
-                            .ok()
-                    })
-                    .flatten();
-                Verdict::MergedEarlier(match after {
-                    Some(n) => format!(
-                        "PR #{} was merged, but {n} local {} came after it",
-                        pr.number,
-                        if n == 1 { "commit" } else { "commits" }
-                    ),
-                    None => format!(
-                        "PR #{} was merged, but HEAD is not the commit that was merged",
-                        pr.number
-                    ),
-                })
-            }
-            Decision::None => Verdict::Unknown,
+        let merged = merged_verdict(git, wt, &head, &prs);
+        if !on_remote || matches!(merged, Verdict::SquashMerged(_)) {
+            return merged;
+        }
+        let Some(open) = self.open_prs(&repo, head_branch) else {
+            return Verdict::Unavailable(format!("gh could not list {repo}'s open PRs"));
+        };
+        // A fork's PR that shares the branch name isn't this branch.
+        match open
+            .iter()
+            .filter(|(_, o)| o.eq_ignore_ascii_case(&owner))
+            .map(|(n, _)| *n)
+            .min()
+        {
+            Some(n) => Verdict::OpenPr(n),
+            None => Verdict::PushedNoOpenPr,
         }
     }
+}
 
+/// The verdict from a branch's merged PRs alone.
+fn merged_verdict(git: &Git, wt: &Path, head: &str, prs: &[Pr]) -> Verdict {
+    match decide(head, prs) {
+        Decision::Squash(pr) => Verdict::SquashMerged(MergedPr {
+            number: pr.number,
+            url: pr.url.clone(),
+        }),
+        // The PR got more commits after this checkout: every local
+        // commit is in what was merged.
+        Decision::Other(pr)
+            if is_sha(&pr.head)
+                && git
+                    .run(wt, ["merge-base", "--is-ancestor", "HEAD", &pr.head])
+                    .success =>
+        {
+            Verdict::SquashMerged(MergedPr {
+                number: pr.number,
+                url: pr.url.clone(),
+            })
+        }
+        Decision::Other(pr) => {
+            let ancestor = is_sha(&pr.head)
+                && git
+                    .run(wt, ["merge-base", "--is-ancestor", &pr.head, "HEAD"])
+                    .success;
+            let after = ancestor
+                .then(|| {
+                    git.run(wt, ["rev-list", "--count", &format!("{}..HEAD", pr.head)])
+                        .text()
+                        .parse::<u64>()
+                        .ok()
+                })
+                .flatten();
+            Verdict::MergedEarlier(match after {
+                Some(n) => format!(
+                    "PR #{} was merged, but {n} local {} came after it",
+                    pr.number,
+                    if n == 1 { "commit" } else { "commits" }
+                ),
+                None => format!(
+                    "PR #{} was merged, but HEAD is not the commit that was merged",
+                    pr.number
+                ),
+            })
+        }
+        Decision::None => Verdict::Unknown,
+    }
+}
+
+impl Gh {
     /// Run [`Gh::verdict`] for many worktrees, [`GH_CONCURRENCY`] at a time.
-    pub(crate) fn verdicts(&self, git: &Git, jobs: &[(&Path, &str)]) -> Vec<Verdict> {
+    pub(crate) fn verdicts(&self, git: &Git, jobs: &[(&Path, &str, bool)]) -> Vec<Verdict> {
         let pool = rayon::ThreadPoolBuilder::new()
             .num_threads(GH_CONCURRENCY)
             .thread_name(|i| format!("lysosome-gh-{i}"))
             .build();
         let run = || {
             jobs.par_iter()
-                .map(|(wt, branch)| self.verdict(git, wt, branch))
+                .map(|(wt, branch, on_remote)| self.verdict(git, wt, branch, *on_remote))
                 .collect()
         };
         match pool {
             Ok(p) => p.install(run),
             Err(_) => jobs
                 .iter()
-                .map(|(wt, branch)| self.verdict(git, wt, branch))
+                .map(|(wt, branch, on_remote)| self.verdict(git, wt, branch, *on_remote))
                 .collect(),
         }
     }
@@ -403,6 +481,26 @@ fn parse_prs(json: &str) -> Option<Vec<Pr>> {
                         .as_str()?
                         .to_string(),
                 })
+            })
+            .collect(),
+    )
+}
+
+/// `gh pr list --json number,headRepositoryOwner` output as `(number,
+/// owner)`. Entries missing a field are dropped; malformed JSON is `None`.
+fn parse_open_prs(json: &str) -> Option<Vec<(u64, String)>> {
+    let v: serde_json::Value = serde_json::from_str(json).ok()?;
+    Some(
+        v.as_array()?
+            .iter()
+            .filter_map(|p| {
+                Some((
+                    p.get("number")?.as_u64()?,
+                    p.get("headRepositoryOwner")?
+                        .get("login")?
+                        .as_str()?
+                        .to_string(),
+                ))
             })
             .collect(),
     )
@@ -588,6 +686,14 @@ mod tests {
             base: "main".into(),
             head_owner: "acme".into(),
         }
+    }
+
+    #[test]
+    fn parses_open_prs() {
+        let json = r#"[{"number": 5, "headRepositoryOwner": {"login": "acme"}}, {"number": "x"}]"#;
+        assert_eq!(parse_open_prs(json).unwrap(), vec![(5, "acme".into())]);
+        assert_eq!(parse_open_prs("[]").unwrap(), vec![]);
+        assert!(parse_open_prs("nope").is_none());
     }
 
     #[test]

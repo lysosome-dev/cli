@@ -195,7 +195,7 @@ lysosome worktrees --json | jq .summary  # machine-readable output
 
 | Status | Meaning |
 |---|---|
-| `REMOVABLE` | Clean, unlocked, and its commits are safe. Merged work (merged into the default branch, or with `gh` its exact `HEAD` squash-merged in a GitHub PR) qualifies once it has been left alone a day, whatever `--days` says. Work that is only fully pushed needs to be idle `--days`+ (default 30). |
+| `REMOVABLE` | Clean, unlocked, and its commits are safe. Merged work (merged into the default branch, or with `gh` its exact `HEAD` squash-merged in a GitHub PR) qualifies once it has been left alone a day, whatever `--days` says. Work that is only fully pushed needs to be idle `--days`+ (default 30), or, with `gh`, a day once its branch has no open PR. |
 | `REVIEW` | Idle, but holding something that might matter: uncommitted changes, untracked files, a lock, commits that exist nowhere else, or a nested worktree that isn't removable. The reason is shown underneath. |
 | `ORPHAN` | Its parent repository was moved or deleted, so git can no longer manage it. |
 | `ACTIVE` | Used recently, or a coding-agent session is still running in it (however long it has been idle). Hidden unless you pass `--all`. |
@@ -218,7 +218,9 @@ Only PRs merged into the repository's default branch, from a branch of the repos
 - A merged PR with a different head keeps it `REVIEW` with a clearer reason: "PR #123 was merged, but 2 local commits came after it".
 - No `gh`, not signed in, a timeout, no GitHub remote or no merged PR: nothing changes (`REVIEW` stays the safe default).
 
-`gh` runs like every other tool lysosome asks: from `/`, never prompting (`GH_PROMPT_DISABLED`), no update checks, a 15 s timeout, at most 4 lookups at a time. `lysosome clean` asks GitHub again right before removing such a worktree and skips it if `gh` can't be asked; `git worktree remove` keeps the branch either way. Turn it off with `--no-gh` (or `--offline`).
+**Pushed work with no open PR.** A worktree younger than `--days` that is clean, unlocked, on a branch, idle at least a day and has every commit on a remote-tracking ref (`git rev-list HEAD --not --remotes` is empty) is asked about too: `gh pr list --state open --head <branch> --json number,headRepositoryOwner`. If the branch has no open PR from the repository itself, nothing in the folder is still in flight: it is `REMOVABLE`, "clean, every commit on a remote, no open PR". An open PR keeps it `ACTIVE` ("clean and pushed, but PR #12 is open"). Without `gh` it stays `ACTIVE` until `--days`.
+
+`gh` runs like every other tool lysosome asks: from `/`, never prompting (`GH_PROMPT_DISABLED`), no update checks, a 15 s timeout, at most 4 lookups at a time. `lysosome clean` asks GitHub again right before removing either kind of worktree and skips it if `gh` can't be asked; `git worktree remove` keeps the branch either way. Turn it off with `--no-gh` (or `--offline`).
 
 ### Flags
 
@@ -230,7 +232,7 @@ Only PRs merged into the repository's default branch, from a branch of the repos
 | `--top N` | `30` | Rows (or, in `scan`, projects) to show per section |
 | `--json` | | Print the versioned JSON report instead of a table |
 | `--profile` | | Print phase (walk / git / size / artifacts) and per-detector timings to stderr |
-| `--no-gh` | | Don't ask GitHub (via `gh`) whether `REVIEW` worktrees were squash-merged |
+| `--no-gh` | | Don't ask GitHub (via `gh`) whether worktrees were squash-merged or have an open PR |
 | `--offline` | | Never use the network (today: same as `--no-gh`) |
 | `--no-color` | | Disable color (`NO_COLOR` is honored too; color is off when piped) |
 | `--progress MODE` | `auto` | Progress on stderr: `auto` (a spinner on a terminal), `json` (newline-delimited events for programs) or `off` |
@@ -476,7 +478,7 @@ These are non-negotiable. Breaking any of them is a release-blocking bug.
 Only when you ask. `lysosome scan`, `worktrees` and `caches` never change anything on disk (a test checks every file's mtime and hash before and after a scan). `lysosome clean` is a dry run unless you pass `--yes` or answer `y` at its prompt, and even then it only removes `REMOVABLE` items (the one exception you opt into is `--strip-artifacts`, which moves git-ignored build folders out of dormant worktrees, `REVIEW` ones included, while keeping the worktrees): worktrees go through `git worktree remove` (never `--force`), caches through the tool's own cleanup command, and folders to the Trash unless you add `--permanent`. Every action is logged (see [Clean up safely](#clean-up-safely)).
 
 **Is my data sent anywhere?**
-No telemetry and no analytics, and lysosome has no network code of its own; it never phones home or checks for updates. Everything stays on your machine. To answer "where is your cache?" it runs the developer tools you already have (`git`, `brew`, `npm`, `docker`, `xcrun`...) locally, with their auto-updates and downloads switched off, and it never runs `git fetch`. The one exception is opt-out and read-only: if the GitHub CLI (`gh`) is installed and already signed in, lysosome runs `gh pr list --state merged --head <branch>` for dormant worktrees that look unpushed, to spot branches that were squash-merged (see [Squash merges](#what-the-statuses-mean)). Only the repository name and branch name go to GitHub, through your own `gh`; nothing else leaves your machine. Turn it off with `--no-gh` or `--offline`. During `clean --yes`, the cleanup commands it runs are the tools' own (`brew cleanup`, `pnpm store prune`...), so they behave as they would if you ran them yourself.
+No telemetry and no analytics, and lysosome has no network code of its own; it never phones home or checks for updates. Everything stays on your machine. To answer "where is your cache?" it runs the developer tools you already have (`git`, `brew`, `npm`, `docker`, `xcrun`...) locally, with their auto-updates and downloads switched off, and it never runs `git fetch`. The one exception is opt-out and read-only: if the GitHub CLI (`gh`) is installed and already signed in, lysosome runs `gh pr list --state merged --head <branch>` for worktrees that look unpushed, to spot branches that were squash-merged, and `gh pr list --state open --head <branch>` for clean, pushed worktrees younger than `--days`, to see whether a PR is still open (see [Squash merges](#what-the-statuses-mean)). Only the repository name and branch name go to GitHub, through your own `gh`; nothing else leaves your machine. Turn it off with `--no-gh` or `--offline`. During `clean --yes`, the cleanup commands it runs are the tools' own (`brew cleanup`, `pnpm store prune`...), so they behave as they would if you ran them yourself.
 
 **How does it know a worktree's commits are pushed?**
 From your local remote-tracking refs, since it never fetches. Run `git fetch` in a repo first if you want the freshest answer; until then a recently pushed branch may show as `REVIEW`, never the other way round.

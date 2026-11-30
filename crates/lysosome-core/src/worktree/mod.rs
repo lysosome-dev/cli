@@ -627,11 +627,15 @@ fn apply_github(git: &Git, wts: &mut [Worktree]) -> u64 {
     let Some(gh) = Gh::from_process() else {
         return 0;
     };
-    let jobs: Vec<(&Path, &str)> = idx
+    let jobs: Vec<(&Path, &str, bool)> = idx
         .iter()
         .map(|i| {
             let w = &wts[*i];
-            (w.path.as_path(), w.branch.as_deref().unwrap_or_default())
+            (
+                w.path.as_path(),
+                w.branch.as_deref().unwrap_or_default(),
+                w.unpushed == Some(0),
+            )
         })
         .collect();
     // No progress phase of its own: sizing may still be advancing the
@@ -651,13 +655,23 @@ pub(crate) fn apply_verdict(w: &mut Worktree, v: gh::Verdict) {
     let Some(reason) = v.reason() else {
         return;
     };
-    // A young worktree stays plain ACTIVE unless its PR was merged.
-    if w.status == Status::Active && !matches!(v, gh::Verdict::SquashMerged(_)) {
+    // A young worktree stays plain ACTIVE unless its PR was merged, or all
+    // its commits are on a remote and no PR is open (then it says which).
+    if w.status == Status::Active
+        && !matches!(
+            v,
+            gh::Verdict::SquashMerged(_) | gh::Verdict::PushedNoOpenPr | gh::Verdict::OpenPr(_)
+        )
+    {
         return;
     }
-    if let gh::Verdict::SquashMerged(pr) = v {
-        w.status = Status::Removable;
-        w.merged_pr = Some(pr);
+    match v {
+        gh::Verdict::SquashMerged(pr) => {
+            w.status = Status::Removable;
+            w.merged_pr = Some(pr);
+        }
+        gh::Verdict::PushedNoOpenPr => w.status = Status::Removable,
+        _ => {}
     }
     w.reason = reason;
 }

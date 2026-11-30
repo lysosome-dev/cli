@@ -33,6 +33,15 @@ All notable changes to this project are documented here. The format follows
   day. `--days` now only protects work that isn't merged. In the dogfood
   run that found this, the default 30-day scan called all 494 worktrees
   `ACTIVE` while 57 of them (67 GB) were merged and done.
+- Pushed worktrees with no open PR are `REMOVABLE` before `--days`: clean,
+  unlocked, idle a day, every commit on a remote-tracking ref, and `gh pr
+  list --state open --head <branch>` finds no open PR from the repository
+  ("clean, every commit on a remote, no open PR"). An open PR keeps it
+  `ACTIVE` and names the PR; without `gh` nothing changes. `clean` asks
+  GitHub again right before removing one. This matches the rule agent
+  fleets already use to garbage-collect their worktrees (never-used
+  worktrees, closed PRs, merged PRs whose branch moved on to a pushed
+  commit).
 - Multi-repo workspace worktrees (one linked worktree per sub-repo inside a
   workspace worktree) are `REMOVABLE` when every nested worktree is
   (`details.nested_worktrees`), and `REVIEW` naming the one that isn't.

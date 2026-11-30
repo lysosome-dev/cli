@@ -724,6 +724,39 @@ fn no_gh_and_offline_never_run_gh() {
     assert!(gh.calls().is_empty(), "{:?}", gh.calls());
 }
 
+#[test]
+fn young_pushed_worktrees_without_an_open_pr_are_removable() {
+    let fx = Fixture::new();
+    let gh = FakeGh::new(&fx);
+    // A huge --days makes app-pushed young: clean, every commit on origin.
+    let days = ["--days", "100000"];
+    let w = &scan_with_gh(&fx, &gh, &days)["app-pushed"];
+    assert_eq!(w["status"], "REMOVABLE", "{w}");
+    assert_eq!(w["reason"], "clean, every commit on a remote, no open PR");
+    assert!(w["details"]["merged_pr"].is_null());
+    assert!(
+        gh.calls().iter().any(|c| c
+            == "pr list --repo github.com/acme/app --state open --head pushed --limit 100 --json number,headRepositoryOwner"),
+        "{:?}",
+        gh.calls()
+    );
+    // Unpushed work is never let go this way.
+    assert_eq!(
+        scan_with_gh(&fx, &gh, &days)["app-unpushed"]["status"],
+        "ACTIVE"
+    );
+
+    // An open PR from the branch keeps it, and says so.
+    gh.respond(5, &"0".repeat(40));
+    let w = &scan_with_gh(&fx, &gh, &days)["app-pushed"];
+    assert_eq!(w["status"], "ACTIVE", "{w}");
+    assert_eq!(w["reason"], "clean and pushed, but PR #5 is open");
+
+    // Without gh nothing can vouch that no PR is open.
+    let w = &scan_with_gh(&fx, &gh, &["--days", "100000", "--no-gh"])["app-pushed"];
+    assert_eq!(w["status"], "ACTIVE", "{w}");
+}
+
 fn git_in(fx: &Fixture, dir: &str, args: &[&str]) -> String {
     let out = Command::new("git")
         .args(["-C", fx.code().join(dir).to_str().unwrap()])
