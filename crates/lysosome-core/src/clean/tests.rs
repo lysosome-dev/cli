@@ -206,7 +206,7 @@ fn scopes_age_and_only_filters() {
 }
 
 #[test]
-fn strip_artifacts_keeps_worktrees_and_includes_review_ones() {
+fn strip_artifacts_keeps_worktrees_and_includes_review_and_idle_active_ones() {
     let findings = vec![
         worktree(
             "/c/app-dirty",
@@ -247,9 +247,12 @@ fn strip_artifacts_keeps_worktrees_and_includes_review_ones() {
         paths,
         [
             Path::new("/c/app-dirty/target"),
-            Path::new("/c/app-merged/dist")
+            Path::new("/c/app-active/dist"),
+            Path::new("/c/app-merged/dist"),
         ]
     );
+    let active = p.items.iter().find(|i| i.path.starts_with("/c/app-active"));
+    assert_eq!(active.map(|i| i.status), Some(Status::Active));
     assert!(p.items.iter().all(|i| i.action == ActionKind::Delete));
     assert!(!p
         .items
@@ -265,6 +268,34 @@ fn strip_artifacts_keeps_worktrees_and_includes_review_ones() {
         p.items[0].project.as_deref(),
         Some(Path::new("/c/app-dirty"))
     );
+}
+
+#[test]
+fn strip_artifacts_skips_active_worktrees_in_use() {
+    let with = |path: &str, idle: Option<u64>, live: bool| {
+        let mut f = worktree(path, Status::Active, &[(&format!("{path}/dist"), 5)]);
+        f.details["idle_days"] = json!(idle);
+        if live {
+            f.details["live_session"] = json!({"pid": 42, "agent": "claude-code"});
+        }
+        f
+    };
+    let findings = vec![
+        with("/c/idle", Some(STRIP_ACTIVE_MIN_IDLE_DAYS), false),
+        with("/c/today", Some(0), false),
+        with("/c/unknown-age", None, false),
+        with("/c/live", Some(9), true),
+    ];
+    let sel = Selection {
+        strip_artifacts: true,
+        ..Selection::default()
+    };
+    let p = plan(&findings, &sel, PlanOptions::default());
+    let paths: Vec<&Path> = p.items.iter().map(|i| i.path.as_path()).collect();
+    assert_eq!(paths, [Path::new("/c/idle/dist")]);
+    // Without --strip-artifacts an ACTIVE worktree is never planned.
+    let p = plan(&findings, &Selection::default(), PlanOptions::default());
+    assert!(p.items.is_empty());
 }
 
 #[test]

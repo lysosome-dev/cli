@@ -306,6 +306,11 @@ pub(crate) struct WorktreeNow {
     /// merge that GitHub could not be asked to confirm: why. Nothing is
     /// known to have changed, so callers say this instead of "changed".
     pub unverified: Option<String>,
+    /// A live agent session works in it (then `status` is `ACTIVE`).
+    pub live: bool,
+    /// Idle days now (newest git timestamp); `None` when unknown or not
+    /// read (a live session short-circuits the analysis).
+    pub idle_days: Option<i64>,
 }
 
 /// Fresh analysis of one worktree. Fails if the folder is no longer the
@@ -346,6 +351,8 @@ pub(crate) fn worktree(
             reason: s.reason(),
             main_repo: pre.main_repo,
             unverified: None,
+            live: true,
+            idle_days: None,
         });
     }
     let git = ctx.git()?;
@@ -358,6 +365,8 @@ pub(crate) fn worktree(
         reason,
         main_repo: pre.main_repo,
         unverified: None,
+        live: false,
+        idle_days: a.facts.idle_days,
     };
     if ask_github && commit_safety_only(&a.facts, ctx.dormant_after_days) {
         let on_remote = a.facts.unpushed == Some(0);

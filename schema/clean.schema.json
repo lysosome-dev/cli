@@ -130,8 +130,8 @@
           "enum": ["regenerable", "regenerable_expensive"]
         },
         "status": {
-          "description": "REMOVABLE, or REVIEW only for an artifact folder stripped from a REVIEW worktree (--strip-artifacts). Never ACTIVE or ORPHAN.",
-          "enum": ["REMOVABLE", "REVIEW"]
+          "description": "REMOVABLE, or REVIEW / ACTIVE only for an artifact folder stripped from a worktree of that status (--strip-artifacts; an ACTIVE one only when idle a day with no live agent session in it). Never ORPHAN.",
+          "enum": ["REMOVABLE", "REVIEW", "ACTIVE"]
         },
         "reason": { "type": "string" },
         "action": {

@@ -22,6 +22,22 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `clean --strip-artifacts` also takes the git-ignored build output
+  (`node_modules`, `target`, `.venv`, `dist`, ...) of `ACTIVE` worktrees,
+  the ones used within `--days`, and keeps the worktree and every other
+  file in it. Only once a worktree has been left alone a day
+  (`STRIP_ACTIVE_MIN_IDLE_DAYS`) and no coding-agent session is running in
+  it; both are checked again right before each folder goes. Most of the
+  space agents leave is here: in the dogfood scan, 68 GB of 150 GB was build
+  output, while only 1.5 GB was in worktrees past the 30-day rule. Plan
+  items stripped from such a worktree have `status: "ACTIVE"` (an additive
+  value in `clean.schema.json`).
+- `lysosome scan` ends with what coding agents' worktrees hold and the
+  clean that takes it back, for example `Your coding agents left 68.1 GB on
+  this Mac. Reclaim safely: lysosome clean --worktrees` (worktrees that are
+  done) and `lysosome clean --strip-artifacts --tier regenerable_expensive`
+  (build output of the worktrees that stay), with the scan's own folders and
+  options. Human output only; `--json` is unchanged.
 - `integrations/`: copy-paste recipes, each with a two-minute README. A
   Claude Code `SessionEnd` hook removes a session's worktree once its PR is
   merged. A launchd agent (macOS) or systemd user timer (Linux) runs the safe

@@ -259,7 +259,7 @@ fn tools() -> Value {
         ),
         (
             "strip_artifacts",
-            "Keep dormant worktrees; remove only the git-ignored artifact folders inside them.",
+            "Keep the worktrees; remove only the git-ignored artifact folders inside them (dormant ones, and active ones idle a day with no agent session running in them).",
         ),
     ] {
         clean.insert(
