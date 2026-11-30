@@ -14,6 +14,6 @@ Ready-to-paste recipes that wire lysosome into how you already work, so disk get
 None of these recipes deletes anything itself. Each one calls `lysosome clean`, so every [safety rule](../README.md#safety-rules) applies:
 
 - Only `REMOVABLE` items are cleaned, and each is re-checked right before acting.
-- Dirty, untracked, locked or unpushed worktrees are never touched, nor are worktrees a live Claude Code session is still working in (from the release after 0.4.1).
+- Dirty, untracked, locked or unpushed worktrees are never touched, nor are worktrees a live Claude Code session is still working in (from 0.5.0).
 - Worktrees go through `git worktree remove` and the branch is kept. Everything else goes through the tool's own cleanup command or to the Trash.
 - Every action is logged with an `actor` (`claude-code`, `claude-code-hook`, `scheduled`, `mcp`) so you can see who cleaned what.

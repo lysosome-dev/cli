@@ -114,15 +114,15 @@
         "size_bytes": { "$ref": "#/$defs/bytes" },
         "size_is_upper_bound": { "const": true },
         "reclaimable_bytes": {
-          "description": "Best estimate of what cleaning this item frees. Equals size_bytes unless reclaim is \"measured\" (a tool's dry run, or for pnpm the store files no project links to); size_bytes keeps the scan's size. Added after 0.4.1; consumers must tolerate its absence (then use size_bytes).",
+          "description": "Best estimate of what cleaning this item frees. Equals size_bytes unless reclaim is \"measured\" (a tool's dry run, or for pnpm the store files no project links to); size_bytes keeps the scan's size. Added in 0.5.0; consumers must tolerate its absence (then use size_bytes).",
           "$ref": "#/$defs/bytes"
         },
         "reclaim": {
-          "description": "How reclaimable_bytes was arrived at. size: the whole target goes. measured: measured before acting. upper_bound: could not be measured, reclaimable_bytes is an \"up to\". Added after 0.4.1.",
+          "description": "How reclaimable_bytes was arrived at. size: the whole target goes. measured: measured before acting. upper_bound: could not be measured, reclaimable_bytes is an \"up to\". Added in 0.5.0.",
           "enum": ["size", "measured", "upper_bound"]
         },
         "reclaim_note": {
-          "description": "What the measurement found, or why there was none. Added after 0.4.1.",
+          "description": "What the measurement found, or why there was none. Added in 0.5.0.",
           "type": "string"
         },
         "tier": {
@@ -170,7 +170,7 @@
           "$ref": "#/$defs/bytes"
         },
         "trashed_bytes": {
-          "description": "The part of freed_bytes that went to the Trash (or the LYSOSOME_TRASH_DIR folder) and still uses disk; freed_bytes - trashed_bytes is free now. Added after 0.4.1; consumers must tolerate its absence (older versions: treat a trash action's freed_bytes as trashed).",
+          "description": "The part of freed_bytes that went to the Trash (or the LYSOSOME_TRASH_DIR folder) and still uses disk; freed_bytes - trashed_bytes is free now. Added in 0.5.0; consumers must tolerate its absence (older versions: treat a trash action's freed_bytes as trashed).",
           "$ref": "#/$defs/bytes"
         },
         "destination": {
@@ -219,15 +219,15 @@
         "planned_items": { "type": "integer", "minimum": 0 },
         "planned_bytes": { "$ref": "#/$defs/bytes" },
         "planned_bytes_is_upper_bound": {
-          "description": "true when some item's size is an upper bound (size_is_upper_bound, e.g. `pnpm store prune` frees only unreferenced packages), so planned_bytes means \"up to\". Added after 0.4.1; consumers must tolerate its absence.",
+          "description": "true when some item's size is an upper bound (size_is_upper_bound, e.g. `pnpm store prune` frees only unreferenced packages), so planned_bytes means \"up to\". Added in 0.5.0; consumers must tolerate its absence.",
           "type": "boolean"
         },
         "reclaimable_bytes": {
-          "description": "Sum of the items' reclaimable_bytes: what the plan is expected to free (planned_bytes stays the scan's sizes). Added after 0.4.1; consumers must tolerate its absence.",
+          "description": "Sum of the items' reclaimable_bytes: what the plan is expected to free (planned_bytes stays the scan's sizes). Added in 0.5.0; consumers must tolerate its absence.",
           "$ref": "#/$defs/bytes"
         },
         "reclaimable_bytes_is_upper_bound": {
-          "description": "true when some item's reclaim is upper_bound, so reclaimable_bytes means \"up to\". Added after 0.4.1.",
+          "description": "true when some item's reclaim is upper_bound, so reclaimable_bytes means \"up to\". Added in 0.5.0.",
           "type": "boolean"
         },
         "done": { "type": "integer", "minimum": 0 },
@@ -238,7 +238,7 @@
           "$ref": "#/$defs/bytes"
         },
         "trashed_bytes": {
-          "description": "Sum of the results' trashed_bytes: still on disk until the Trash is emptied. Added after 0.4.1; consumers must tolerate its absence.",
+          "description": "Sum of the results' trashed_bytes: still on disk until the Trash is emptied. Added in 0.5.0; consumers must tolerate its absence.",
           "$ref": "#/$defs/bytes"
         }
       }

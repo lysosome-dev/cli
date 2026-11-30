@@ -360,7 +360,7 @@ On Claude Code older than 2.1.275, run `/plugin marketplace add lysosome-dev/cli
 
 ## MCP server: any agent can scan and clean safely
 
-> **Next release.** `lysosome mcp` is on `main` but not in a release yet: 0.4.1 (what `brew install`, `cargo install` and the install script give you today) answers `unrecognized subcommand 'mcp'`. Until the next release, install the latest code with `cargo install --locked --git https://github.com/lysosome-dev/cli lysosome`.
+> `lysosome mcp` is in 0.5.0 and later. Check with `lysosome --version`; upgrade with `brew upgrade lysosome` or `cargo install --locked lysosome`.
 
 `lysosome mcp` serves lysosome to AI agents over the [Model Context Protocol](https://modelcontextprotocol.io) on stdio, so Cursor, Codex, Claude Code, Windsurf and other MCP clients can call it directly.
 
