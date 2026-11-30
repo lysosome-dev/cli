@@ -24,6 +24,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `scan --share` prints a short card of totals to post, such as "My coding
+  agents left 161 git worktrees holding 150 GB on my Mac. 68.1 GB of it can
+  go without losing any work.", and at a terminal copies it to the clipboard
+  (`pbcopy`; `wl-copy`, `xclip` or `xsel` on Linux). It never holds a path,
+  project, branch or model name, and nothing is uploaded.
 - `clean --strip-artifacts` also takes the git-ignored build output
   (`node_modules`, `target`, `.venv`, `dist`, ...) of `ACTIVE` worktrees,
   the ones used within `--days`, and keeps the worktree and every other

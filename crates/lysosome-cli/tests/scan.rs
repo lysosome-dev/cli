@@ -736,3 +736,39 @@ fn skip_leaves_exact_folders_out() {
     let report: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert!(!has(&report, "old-rust/"));
 }
+
+#[test]
+fn share_prints_totals_only_and_never_a_path() {
+    let wt = Fixture::new("make_worktrees.sh");
+    let code = wt.code();
+    let out = wt.run(&["scan", code.to_str().unwrap(), "--share", "--offline"]);
+    let text = String::from_utf8(out.stdout).unwrap();
+    let lines: Vec<&str> = text.lines().collect();
+    assert!(
+        lines[0].starts_with("My coding agents left 9 git worktrees holding "),
+        "{text}"
+    );
+    assert_eq!(lines.last(), Some(&"Found with lysosome · lysosome.dev"));
+    assert!(
+        !text.contains('/') && !text.contains('~') && !text.contains('\u{1b}'),
+        "{text}"
+    );
+    // Piped: printed only, nothing copied, nothing on stderr.
+    assert!(
+        out.stderr.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    // No fixture folder, branch or repo name leaks into the card.
+    for entry in fs::read_dir(&code).unwrap() {
+        let name = entry.unwrap().file_name().to_string_lossy().into_owned();
+        assert!(!text.contains(&name), "{name} in {text}");
+    }
+
+    let bad = wt
+        .lysosome()
+        .args(["scan", code.to_str().unwrap(), "--share", "--json"])
+        .output()
+        .unwrap();
+    assert!(!bad.status.success(), "--share and --json conflict");
+}
