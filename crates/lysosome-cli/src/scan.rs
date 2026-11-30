@@ -242,7 +242,132 @@ fn render(run: &ScanRun, args: &ScanArgs, p: &Painter, paths: &PathShortener) ->
         generic_section(o, &findings, args, p, paths);
     }
     footer(o, run, p, paths);
+    reclaim_line(o, report, args, p, paths);
     out
+}
+
+/// What coding agents' worktrees hold that `clean` can take back safely.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct Leftovers {
+    /// `REMOVABLE` worktrees, whole (`clean --worktrees`).
+    worktrees: u64,
+    /// Git-ignored build output in the worktrees that stay
+    /// (`clean --strip-artifacts`; see `clean::strippable_worktree`).
+    build_output: u64,
+}
+
+impl Leftovers {
+    fn of(findings: &[Finding], now: SystemTime) -> Self {
+        let mut l = Leftovers::default();
+        for f in findings
+            .iter()
+            .filter(|f| f.category == Category::Worktrees)
+        {
+            if f.status == Status::Removable {
+                l.worktrees += f.size_bytes;
+            } else if lysosome_core::clean::strippable_worktree(f, now) {
+                l.build_output += f
+                    .details
+                    .get("artifacts")
+                    .and_then(|a| a.as_array())
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|a| a.get("size_bytes")?.as_u64())
+                    .sum::<u64>();
+            }
+        }
+        l
+    }
+
+    fn total(self) -> u64 {
+        self.worktrees + self.build_output
+    }
+}
+
+#[cfg(target_os = "macos")]
+const THIS_MACHINE: &str = "this Mac";
+#[cfg(not(target_os = "macos"))]
+const THIS_MACHINE: &str = "this machine";
+
+/// `lysosome clean <flags>` with the scan's own roots and options, so the
+/// clean finds what this scan found.
+fn clean_command(flags: &str, args: &ScanArgs, paths: &PathShortener) -> String {
+    let mut cmd = format!("lysosome clean {flags}");
+    for r in &args.roots {
+        cmd.push(' ');
+        cmd.push_str(&shell_word(&paths.short(r)));
+    }
+    if args.days != lysosome_core::worktree::DEFAULT_DORMANT_DAYS {
+        write!(cmd, " --days {}", args.days).ok();
+    }
+    if args.net.no_gh {
+        cmd.push_str(" --no-gh");
+    }
+    if args.net.offline {
+        cmd.push_str(" --offline");
+    }
+    cmd
+}
+
+/// `path` as one shell word: single-quoted when it needs it, with a leading
+/// `~/` left outside the quotes so the shell still expands it.
+fn shell_word(path: &str) -> String {
+    let plain = |c: char| c.is_ascii_alphanumeric() || "/._-+,:@%=~".contains(c);
+    if !path.is_empty() && path.chars().all(plain) {
+        return path.to_string();
+    }
+    let (home, rest) = match path.strip_prefix("~/") {
+        Some(rest) => ("~/", rest),
+        None => ("", path),
+    };
+    format!("{home}'{}'", rest.replace('\'', "'\\''"))
+}
+
+/// The scan's last line: how much the worktrees coding agents leave behind
+/// hold, and the clean that takes it back. Nothing when there is none.
+fn reclaim_line(
+    o: &mut String,
+    report: &Report,
+    args: &ScanArgs,
+    p: &Painter,
+    paths: &PathShortener,
+) {
+    let l = Leftovers::of(&report.findings, SystemTime::now());
+    if l.total() == 0 {
+        return;
+    }
+    let remove = clean_command("--worktrees", args, paths);
+    let strip = clean_command(
+        "--strip-artifacts --tier regenerable_expensive",
+        args,
+        paths,
+    );
+    let lead = format!(
+        "Your coding agents left {} on {THIS_MACHINE}.",
+        p.bold(human_bytes(l.total()))
+    );
+    writeln!(o).ok();
+    if l.build_output == 0 || l.worktrees == 0 {
+        let cmd = if l.build_output == 0 { remove } else { strip };
+        writeln!(o, "  {lead} Reclaim safely: {}", p.bold(cmd)).ok();
+        return;
+    }
+    writeln!(o, "  {lead} Reclaim safely:").ok();
+    let sizes = [human_bytes(l.worktrees), human_bytes(l.build_output)];
+    let w = sizes.iter().map(String::len).max().unwrap_or(0);
+    for (cmd, size, what) in [
+        (&remove, &sizes[0], "worktrees that are done"),
+        (&strip, &sizes[1], "build output, worktrees kept"),
+    ] {
+        writeln!(
+            o,
+            "    {}  {}  {}",
+            pad_left(size, w),
+            p.dim(pad_right(what, 28)),
+            p.bold(cmd)
+        )
+        .ok();
+    }
 }
 
 fn headline(o: &mut String, report: &Report, args: &ScanArgs, p: &Painter) {
@@ -656,5 +781,89 @@ fn footer(o: &mut String, run: &ScanRun, p: &Painter, paths: &PathShortener) {
             p.paint(bits.join(" · "), Style::new().dimmed().italic())
         )
         .ok();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::Parser;
+    use serde_json::json;
+
+    fn wt(path: &str, status: Status, size: u64, idle: u64, artifacts: &[u64]) -> Finding {
+        Finding {
+            id: format!("worktree:{path}"),
+            category: Category::Worktrees,
+            kind: "worktree".into(),
+            path: path.into(),
+            size_bytes: size,
+            tier: Tier::Review,
+            status,
+            reason: String::new(),
+            last_activity: None,
+            details: json!({
+                "idle_days": idle,
+                "artifacts": artifacts
+                    .iter()
+                    .enumerate()
+                    .map(|(i, s)| json!({"path": format!("{path}/a{i}"), "size_bytes": s}))
+                    .collect::<Vec<_>>(),
+            }),
+            cleanup: None,
+        }
+    }
+
+    #[test]
+    fn leftovers_count_done_worktrees_whole_and_build_output_of_the_rest() {
+        let mut live = wt("/c/live", Status::Active, 900, 9, &[800]);
+        live.details["live_session"] = json!({"pid": 1});
+        let findings = [
+            wt("/c/merged", Status::Removable, 100, 3, &[60]),
+            wt("/c/dirty", Status::Review, 50, 90, &[20, 5]),
+            wt("/c/idle", Status::Active, 40, 2, &[30]),
+            wt("/c/today", Status::Active, 70, 0, &[70]),
+            wt("/c/orphan", Status::Orphan, 10, 90, &[10]),
+            live,
+        ];
+        let l = Leftovers::of(&findings, SystemTime::now());
+        assert_eq!(
+            l,
+            Leftovers {
+                worktrees: 100,
+                build_output: 20 + 5 + 30,
+            }
+        );
+        assert_eq!(Leftovers::of(&[], SystemTime::now()).total(), 0);
+    }
+
+    fn scan_args(argv: &[&str]) -> ScanArgs {
+        let cli = crate::Cli::parse_from(argv);
+        match cli.command {
+            Some(crate::Command::Scan(cmd)) => cmd.common,
+            _ => panic!("not a scan"),
+        }
+    }
+
+    #[test]
+    fn clean_command_repeats_the_scans_roots_and_options() {
+        let paths = PathShortener::new(Some("/h".into()));
+        assert_eq!(
+            clean_command("--worktrees", &scan_args(&["lysosome", "scan"]), &paths),
+            "lysosome clean --worktrees"
+        );
+        let args = scan_args(&[
+            "lysosome",
+            "scan",
+            "/h/code",
+            "/h/my code",
+            "/tmp/it's",
+            "--days",
+            "7",
+            "--no-gh",
+        ]);
+        assert_eq!(
+            clean_command("--worktrees", &args, &paths),
+            "lysosome clean --worktrees ~/code ~/'my code' '/tmp/it'\\''s' --days 7 --no-gh"
+        );
     }
 }

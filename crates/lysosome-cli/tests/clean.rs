@@ -412,6 +412,80 @@ fn strip_artifacts_on_a_dirty_worktree_removes_only_ignored_folders() {
     );
 }
 
+/// Set a worktree's git activity (index, HEAD, reflog) `days` back, so it is
+/// idle that long while its commits stay what they are.
+fn backdate_gitdir(fx: &Fixture, name: &str, days: u64) {
+    let t = SystemTime::now() - std::time::Duration::from_secs(days * 86_400);
+    let gd = fx.p("code/app/.git/worktrees").join(name);
+    for f in ["index", "HEAD", "logs/HEAD"] {
+        if let Ok(file) = fs::File::options().write(true).open(gd.join(f)) {
+            file.set_times(fs::FileTimes::new().set_modified(t).set_accessed(t))
+                .unwrap();
+        }
+    }
+}
+
+/// ACTIVE worktrees (used within --days) keep their folder but give up
+/// their git-ignored build output once left alone a day, unless an agent
+/// session is running in them.
+#[test]
+fn strip_artifacts_takes_build_output_from_idle_active_worktrees() {
+    let fx = Fixture::new("make_worktrees.sh");
+    let active = fx.p("code/app-active");
+    // Work in progress, so it isn't merged-and-clean (that is REMOVABLE).
+    fs::write(active.join("wip.txt"), "draft\n").unwrap();
+    fs::create_dir_all(active.join("node_modules/pkg")).unwrap();
+    fs::write(active.join("node_modules/pkg/index.js"), vec![b'x'; 40_000]).unwrap();
+    let strip = |fx: &Fixture| -> Value {
+        let out = fx.ok(&[
+            "clean",
+            &fx.s("code"),
+            "--strip-artifacts",
+            "--tier",
+            "regenerable_expensive",
+            "--no-gh",
+            "--yes",
+            "--json",
+        ]);
+        let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+        validate(&doc);
+        doc
+    };
+
+    // Used today: left alone.
+    let doc = strip(&fx);
+    assert!(
+        item_by_path(&doc, &active.join("node_modules")).is_none(),
+        "{doc:#}"
+    );
+    assert!(active.join("node_modules").is_dir());
+
+    // Idle 5 days (ACTIVE under the 30-day default) with a running session.
+    backdate_gitdir(&fx, "app-active", 5);
+    let mut session = Command::new("sleep").arg("300").spawn().unwrap();
+    session_record(&fx, session.id(), &active);
+    let doc = strip(&fx);
+    assert!(
+        item_by_path(&doc, &active.join("node_modules")).is_none(),
+        "{doc:#}"
+    );
+    assert!(active.join("node_modules").is_dir());
+
+    // Session over: the build output goes, the worktree and its files stay.
+    session.kill().unwrap();
+    session.wait().unwrap();
+    let doc = strip(&fx);
+    let item = item_by_path(&doc, &active.join("node_modules")).expect("planned");
+    assert_eq!(item["status"], "ACTIVE", "{item:#}");
+    assert_eq!(item["result"]["outcome"], "done", "{item:#}");
+    assert!(!active.join("node_modules").exists());
+    assert!(active.join("README.md").is_file());
+    assert_eq!(
+        fs::read_to_string(active.join("wip.txt")).unwrap(),
+        "draft\n"
+    );
+}
+
 #[test]
 fn permanent_requires_yes() {
     let fx = Fixture::new("make_worktrees.sh");

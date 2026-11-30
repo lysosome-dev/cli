@@ -268,8 +268,8 @@ lysosome clean --yes                             # do it (cheap-to-rebuild items
 lysosome clean ~/code --worktrees --yes          # just dormant, removable worktrees
 lysosome clean --artifacts --tier regenerable_expensive   # include node_modules, .venv, Pods...
 lysosome clean --strip-artifacts --tier regenerable_expensive ~/.worktrees
-                                                 # free node_modules/target inside dormant
-                                                 # worktrees, keep the worktrees themselves
+                                                 # free node_modules/target inside worktrees,
+                                                 # keep the worktrees themselves
 lysosome clean --caches --only 'npm*' --yes      # one cache (id, kind, name or path; globs ok)
 lysosome clean --older-than 90d                  # only items idle 90+ days
 lysosome clean --json                            # the plan as JSON (schema/clean.schema.json)
@@ -308,9 +308,9 @@ lysosome clean --empty-own-trash --yes           # delete for good only what lys
 | Worktrees (`--worktrees`) | `git -C <main repo> worktree remove <path>` (never `--force`, never `rm`), then `git worktree prune`. The branch is kept. |
 | Project artifacts (`--artifacts`) | git-ignored folders of idle projects are moved to the Trash. |
 | Caches (`--caches`) | the tool's own cleanup command (`npm cache clean --force`, `docker builder prune --force`, `brew cleanup -s`, `xcrun simctl delete unavailable`, `go clean -modcache`...), run without a shell and with a timeout; otherwise the folder is moved to the Trash. |
-| `--strip-artifacts` | keeps dormant worktrees (`REVIEW` ones too: dirty, unpushed, locked) and moves only their git-ignored artifact folders to the Trash. |
+| `--strip-artifacts` | keeps the worktrees and moves only their git-ignored artifact folders to the Trash: dormant ones (`REVIEW` too: dirty, unpushed, locked) and `ACTIVE` ones left alone at least a day with no coding-agent session running in them. A worktree used today, or one an agent is working in, is never touched. |
 
-**Defaults.** With no group flag, all three groups, but only tier `regenerable` (cheap to rebuild). `--tier regenerable_expensive` adds dependencies, AI models, Docker images and simulators. Tier `review` is never cleaned, and neither are `REVIEW`, `ACTIVE` or `ORPHAN` items.
+**Defaults.** With no group flag, all three groups, but only tier `regenerable` (cheap to rebuild). `--tier regenerable_expensive` adds dependencies, AI models, Docker images and simulators. Tier `review` is never cleaned, and neither are `REVIEW`, `ACTIVE` or `ORPHAN` items (only `--strip-artifacts` reaches inside `REVIEW` and idle `ACTIVE` worktrees, and only their git-ignored folders).
 
 **Safety guarantees.**
 
@@ -475,7 +475,7 @@ These are non-negotiable. Breaking any of them is a release-blocking bug.
 ## FAQ
 
 **Does it delete anything?**
-Only when you ask. `lysosome scan`, `worktrees` and `caches` never change anything on disk (a test checks every file's mtime and hash before and after a scan). `lysosome clean` is a dry run unless you pass `--yes` or answer `y` at its prompt, and even then it only removes `REMOVABLE` items (the one exception you opt into is `--strip-artifacts`, which moves git-ignored build folders out of dormant worktrees, `REVIEW` ones included, while keeping the worktrees): worktrees go through `git worktree remove` (never `--force`), caches through the tool's own cleanup command, and folders to the Trash unless you add `--permanent`. Every action is logged (see [Clean up safely](#clean-up-safely)).
+Only when you ask. `lysosome scan`, `worktrees` and `caches` never change anything on disk (a test checks every file's mtime and hash before and after a scan). `lysosome clean` is a dry run unless you pass `--yes` or answer `y` at its prompt, and even then it only removes `REMOVABLE` items (the one exception you opt into is `--strip-artifacts`, which moves git-ignored build folders out of worktrees, `REVIEW` ones and `ACTIVE` ones idle a day with no agent session included, while keeping the worktrees): worktrees go through `git worktree remove` (never `--force`), caches through the tool's own cleanup command, and folders to the Trash unless you add `--permanent`. Every action is logged (see [Clean up safely](#clean-up-safely)).
 
 **Is my data sent anywhere?**
 No telemetry and no analytics, and lysosome has no network code of its own; it never phones home or checks for updates. Everything stays on your machine. To answer "where is your cache?" it runs the developer tools you already have (`git`, `brew`, `npm`, `docker`, `xcrun`...) locally, with their auto-updates and downloads switched off, and it never runs `git fetch`. The one exception is opt-out and read-only: if the GitHub CLI (`gh`) is installed and already signed in, lysosome runs `gh pr list --state merged --head <branch>` for worktrees that look unpushed, to spot branches that were squash-merged, and `gh pr list --state open --head <branch>` for clean, pushed worktrees younger than `--days`, to see whether a PR is still open (see [Squash merges](#what-the-statuses-mean)). Only the repository name and branch name go to GitHub, through your own `gh`; nothing else leaves your machine. Turn it off with `--no-gh` or `--offline`. During `clean --yes`, the cleanup commands it runs are the tools' own (`brew cleanup`, `pnpm store prune`...), so they behave as they would if you ran them yourself.

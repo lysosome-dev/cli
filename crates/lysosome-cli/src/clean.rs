@@ -63,8 +63,9 @@ pub struct CleanArgs {
     #[arg(long)]
     pub caches: bool,
 
-    /// Keep dormant worktrees; remove only the git-ignored artifact folders
-    /// inside them (also in REVIEW worktrees). Implies --worktrees
+    /// Keep the worktrees; remove only the git-ignored artifact folders
+    /// inside them (also in REVIEW worktrees, and in ACTIVE ones idle a day
+    /// with no agent session running in them). Implies --worktrees
     #[arg(long)]
     pub strip_artifacts: bool,
 

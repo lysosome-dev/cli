@@ -6,8 +6,9 @@
 //!   Only `REMOVABLE` findings that carry a cleanup are eligible, and never
 //!   tier `review`. `REVIEW`, `ACTIVE` and `ORPHAN` findings are never planned
 //!   (the one exception is [`Selection::strip_artifacts`], which plans the
-//!   git-ignored artifact folders *inside* dormant worktrees, `REVIEW` ones
-//!   included, and keeps the worktrees themselves).
+//!   git-ignored artifact folders *inside* worktrees, `REVIEW` ones and
+//!   `ACTIVE` ones idle a day with no live agent session included, and keeps
+//!   the worktrees themselves; see [`strippable_worktree`]).
 //! * **Execution** ([`Executor::execute`]) re-checks every safety condition of
 //!   an item immediately before acting on it, skips the item with a reason if
 //!   anything changed, and records every outcome in the [`ActionLog`].
@@ -80,8 +81,9 @@ pub struct Selection {
     /// Only items whose id, kind, name or path matches one of these
     /// (exact text or a glob with `*` / `?`).
     pub only: Vec<String>,
-    /// Instead of removing dormant worktrees, remove only the git-ignored
-    /// artifact folders inside them (`REVIEW` worktrees included).
+    /// Instead of removing worktrees, remove only the git-ignored artifact
+    /// folders inside them ([`strippable_worktree`]: `REVIEW` worktrees and
+    /// `ACTIVE` ones idle a day with no live agent session included).
     pub strip_artifacts: bool,
 }
 
@@ -300,7 +302,7 @@ pub fn plan(findings: &[Finding], sel: &Selection, opts: PlanOptions) -> Plan {
 
     for f in findings {
         let scope = Scope::of(f.category);
-        if !sel.scopes.contains(&scope) || f.status == Status::Active {
+        if !sel.scopes.contains(&scope) {
             continue;
         }
         if f.category == Category::Worktrees && sel.strip_artifacts {
@@ -599,7 +601,28 @@ fn item_for(
     }
 }
 
-/// `--strip-artifacts`: one item per ignored artifact folder in a dormant worktree.
+/// Idle days an `ACTIVE` worktree needs before `--strip-artifacts` takes its
+/// build output (the same day of grace as a merged worktree's removal).
+pub const STRIP_ACTIVE_MIN_IDLE_DAYS: u64 = 1;
+
+/// Can `--strip-artifacts` take the git-ignored artifact folders of this
+/// worktree finding (the worktree itself is kept)? `REMOVABLE` and `REVIEW`
+/// worktrees: yes. `ACTIVE` ones: only when no live agent session works in
+/// it (`details.live_session`) and it has been left alone at least
+/// [`STRIP_ACTIVE_MIN_IDLE_DAYS`] (unknown age: no). `ORPHAN`: never.
+pub fn strippable_worktree(f: &Finding, now: SystemTime) -> bool {
+    match f.status {
+        Status::Removable | Status::Review => true,
+        Status::Active => {
+            f.details.get("live_session").is_none_or(|v| v.is_null())
+                && idle_days(f, now).is_some_and(|d| d >= STRIP_ACTIVE_MIN_IDLE_DAYS)
+        }
+        Status::Orphan => false,
+    }
+}
+
+/// `--strip-artifacts`: one item per ignored artifact folder in a worktree
+/// that [`strippable_worktree`] allows.
 fn plan_strip(
     f: &Finding,
     sel: &Selection,
@@ -628,7 +651,8 @@ fn plan_strip(
         ex.orphan.add(artifact_bytes);
         return;
     }
-    if !matches!(f.status, Status::Removable | Status::Review) {
+    // An ACTIVE worktree without build output isn't worth a mention.
+    if !strippable_worktree(f, now) || (f.status == Status::Active && artifacts.is_empty()) {
         return;
     }
     let (Some(gitdir), true) = (detail_path(f, "gitdir"), !artifacts.is_empty()) else {

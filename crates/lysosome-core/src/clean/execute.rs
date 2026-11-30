@@ -458,8 +458,19 @@ impl<'a> Executor<'a> {
                 // REVIEW is fine here, so GitHub's answer can't matter.
                 let now = recheck::worktree(ctx, worktree, gitdir, false)
                     .map_err(|e| format!("changed since scan: {e}"))?;
-                if !matches!(now.status, Status::Removable | Status::Review) {
-                    return Err(changed(now.status, &now.reason));
+                match now.status {
+                    Status::Removable | Status::Review => {}
+                    // Same rule as planning (`strippable_worktree`).
+                    Status::Active
+                        if !now.live
+                            && now.idle_days.is_some_and(|d| {
+                                u64::try_from(d)
+                                    .is_ok_and(|d| d >= super::STRIP_ACTIVE_MIN_IDLE_DAYS)
+                            }) => {}
+                    Status::Active if !now.live => {
+                        return Err("changed since scan: the worktree was used recently".into());
+                    }
+                    s => return Err(changed(s, &now.reason)),
                 }
                 recheck::real_target(path, true, None)
                     .map_err(|e| format!("changed since scan: {e}"))?;
