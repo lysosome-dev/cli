@@ -20,7 +20,7 @@ use crate::model::Status;
 use crate::projects::OwnMtimes;
 use crate::sessions::LiveSessions;
 use crate::worktree::discover;
-use crate::worktree::gh::Gh;
+use crate::worktree::gh::{self, Gh};
 use crate::worktree::NestedWorktree;
 
 /// Message (prefix) of items not acted on because of an interrupt.
@@ -423,7 +423,9 @@ impl<'a> Executor<'a> {
                     return Err("internal: unexpected action for a worktree".into());
                 }
                 recheck::protected(path, ctx.home)?;
-                let now = recheck::worktree(ctx, path, gitdir, squash_pr.is_some())
+                // GitHub vouched for it at scan time: it must again.
+                let ask = squash_pr.is_some() || item.reason.starts_with(gh::PUSHED_NO_OPEN_PR);
+                let now = recheck::worktree(ctx, path, gitdir, ask)
                     .map_err(|e| format!("changed since scan: {e}"))?;
                 if now.status != Status::Removable {
                     // GitHub couldn't be asked: nothing is known to have changed.

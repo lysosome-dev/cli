@@ -294,6 +294,9 @@ pub(crate) fn measure_dir(path: &Path) -> Option<(u64, bool)> {
 /// Skip reason when a squash-merged worktree can't be re-verified.
 pub(crate) const GH_MISSING: &str = "gh is not available to re-verify the squash merge (install gh and sign in, or drop --no-gh / --offline)";
 
+/// Skip reason when a pushed worktree with no open PR can't be re-checked.
+pub(crate) const GH_MISSING_OPEN: &str = "gh is not available to re-check for an open PR (install gh and sign in, or drop --no-gh / --offline)";
+
 /// Fresh state of one worktree ([`worktree`]).
 pub(crate) struct WorktreeNow {
     pub status: Status,
@@ -308,9 +311,9 @@ pub(crate) struct WorktreeNow {
 /// Fresh analysis of one worktree. Fails if the folder is no longer the
 /// same linked worktree.
 ///
-/// `ask_github`: the worktree was planned because a PR was squash-merged;
-/// if it is still `REVIEW` only for commit safety, GitHub must confirm the
-/// merge again.
+/// `ask_github`: the worktree was planned because GitHub vouched for it (a
+/// PR was squash-merged, or every commit is on a remote and no PR is open);
+/// if it is still held only by commit safety, GitHub must confirm again.
 pub(crate) fn worktree(
     ctx: &Ctx<'_>,
     path: &Path,
@@ -357,14 +360,31 @@ pub(crate) fn worktree(
         unverified: None,
     };
     if ask_github && commit_safety_only(&a.facts, ctx.dormant_after_days) {
+        let on_remote = a.facts.unpushed == Some(0);
         let Some(gh) = ctx.gh else {
-            now.unverified = Some(GH_MISSING.into());
+            now.unverified = Some(
+                if on_remote {
+                    GH_MISSING_OPEN
+                } else {
+                    GH_MISSING
+                }
+                .into(),
+            );
             return Ok(now);
         };
-        match gh.verdict(git, path, a.branch.as_deref().unwrap_or_default()) {
-            v @ Verdict::SquashMerged(_) => {
+        match gh.verdict(
+            git,
+            path,
+            a.branch.as_deref().unwrap_or_default(),
+            on_remote,
+        ) {
+            v @ (Verdict::SquashMerged(_) | Verdict::PushedNoOpenPr) => {
                 now.status = Status::Removable;
                 now.reason = v.reason().unwrap_or_default();
+            }
+            v @ Verdict::OpenPr(_) => now.reason = v.reason().unwrap_or_default(),
+            Verdict::Unavailable(why) if on_remote => {
+                now.unverified = Some(format!("could not re-check for an open PR: {why}"));
             }
             Verdict::Unavailable(why) => {
                 now.unverified = Some(format!("could not re-verify the squash merge: {why}"));

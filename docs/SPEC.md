@@ -76,6 +76,10 @@ Port the prototype to Rust with identical classification behavior, then make it 
 - `ORPHAN`: gitdir missing.
 - `REVIEW`: dormant and (locked, or dirty, or commits not safe), with a human-readable reason.
 - `REMOVABLE`: dormant, clean, and (merged into the default branch or fully pushed).
+  Also before `--days`, once idle a day, clean and unlocked: merged into the default branch
+  (or squash-merged per `gh`), or every commit on a remote-tracking ref and `gh` finds no
+  open PR from the branch ("clean, every commit on a remote, no open PR"). `clean` asks
+  GitHub again right before removing it.
 - No remote and not merged → `REVIEW` ("no remote and not merged").
 
 **CLI**

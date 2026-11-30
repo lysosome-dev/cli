@@ -1095,6 +1095,77 @@ fn squash_merged_worktrees_are_cleaned_after_asking_github_again() {
     assert_eq!(fx.git("code/app", &["rev-parse", "unpushed"]).trim(), head);
 }
 
+#[test]
+fn young_pushed_worktrees_are_cleaned_only_while_no_pr_is_open() {
+    let fx = Fixture::new("make_worktrees.sh");
+    fx.git(
+        "code/app",
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            "https://github.com/acme/app.git",
+        ],
+    );
+    let bin = fx.p("fake-bin");
+    fs::create_dir_all(&bin).unwrap();
+    // No merged PRs. Open PRs: none on the first lookup (the scan's); with
+    // GH_OPEN set, one appears for every later lookup.
+    let once = fx.p("gh-answered");
+    fs::write(
+        bin.join("gh"),
+        format!(
+            "#!/bin/sh\ncase \"$1\" in\n  auth) exit 0;;\n  repo) echo '{{\"defaultBranchRef\":{{\"name\":\"main\"}},\"owner\":{{\"login\":\"acme\"}}}}';;\n  pr) case \"$*\" in\n    *'--state open'*) if [ -e '{once}' ] && [ -n \"$GH_OPEN\" ]; then echo '[{{\"number\":5,\"headRepositoryOwner\":{{\"login\":\"acme\"}}}}]'; else touch '{once}'; echo '[]'; fi;;\n    *) echo '[]';;\n  esac;;\n  *) exit 1;;\nesac\n",
+            once = once.display(),
+        ),
+    )
+    .unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(bin.join("gh"), fs::Permissions::from_mode(0o755)).unwrap();
+    let mut path = std::ffi::OsString::from(&bin);
+    path.push(":");
+    path.push(std::env::var_os("PATH").unwrap_or_default());
+    let code = fx.s("code");
+    let only = fx.s("code/app-pushed");
+    let run = |open: bool| {
+        let mut cmd = fx.cmd();
+        cmd.env("PATH", &path).args([
+            "clean",
+            code.as_str(),
+            "--worktrees",
+            "--days",
+            "100000",
+            "--only",
+            only.as_str(),
+            "--yes",
+            "--json",
+        ]);
+        if open {
+            cmd.env("GH_OPEN", "1");
+        }
+        let out = cmd.output().unwrap();
+        let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+        validate(&doc);
+        doc
+    };
+
+    // A PR is opened between scan and removal: skipped, kept.
+    let doc = run(true);
+    let item = &doc["items"][0];
+    assert_eq!(
+        item["reason"], "clean, every commit on a remote, no open PR",
+        "{doc}"
+    );
+    assert_eq!(item["result"]["outcome"], "skipped", "{item}");
+    assert!(fx.p("code/app-pushed").is_dir());
+
+    // Still no open PR at removal time: removed.
+    fs::remove_file(&once).unwrap();
+    let doc = run(false);
+    assert_eq!(doc["items"][0]["result"]["outcome"], "done", "{doc}");
+    assert!(!fx.p("code/app-pushed").exists());
+}
+
 /// Every stderr line of `--progress json` is a schema-valid progress event.
 fn progress_events(stderr: &[u8]) -> Vec<Value> {
     let schema: Value = serde_json::from_str(
