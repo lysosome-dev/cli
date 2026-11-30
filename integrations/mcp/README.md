@@ -2,7 +2,7 @@
 
 `lysosome mcp` serves lysosome over the [Model Context Protocol](https://modelcontextprotocol.io) on stdio. Claude Code, Claude Desktop, Cursor, Codex and other MCP clients can then call `scan`, `worktrees`, `caches` and `clean` themselves. See the [main README](../../README.md#mcp-server-any-agent-can-scan-and-clean-safely) for the tools and their safety rules.
 
-> `lysosome mcp` is in 0.5.0 and later. Check with `lysosome mcp --help`.
+> `lysosome mcp` is in 0.5.1 and later. Check with `lysosome mcp --help`.
 
 ## Claude Code
 
