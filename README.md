@@ -113,6 +113,7 @@ lysosome scan ~/code ~/.worktrees        # specific folders (plus machine-wide c
 lysosome scan --days 180                 # only call projects idle 180+ days dormant
 lysosome scan --all                      # also list active items
 lysosome scan --json | jq .summary       # machine-readable output
+lysosome scan --share                    # a few lines of totals to post, copied (no paths or names)
 ```
 
 ```text

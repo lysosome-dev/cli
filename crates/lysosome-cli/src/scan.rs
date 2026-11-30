@@ -100,6 +100,9 @@ pub fn run(cmd: &ScanCmdArgs, global: &GlobalArgs) -> Result<String> {
         eprint!("{}", render_profile(&run, &warn));
     }
 
+    if cmd.share {
+        return Ok(share_output(&run.report));
+    }
     if args.summary {
         return crate::summary::output(&run.report, args, global, &shortener);
     }
@@ -116,6 +119,23 @@ pub fn run(cmd: &ScanCmdArgs, global: &GlobalArgs) -> Result<String> {
         out.push_str(&crate::hint::line(&p));
     }
     Ok(out)
+}
+
+/// `--share`: the card on stdout; at a terminal, also on the clipboard.
+fn share_output(report: &Report) -> String {
+    let text = crate::share::card(crate::share::Totals::of(report, SystemTime::now()));
+    if ui::stdout_is_tty() {
+        let note = if crate::share::copy(&text) {
+            "Copied to the clipboard. Totals only: no paths, projects or names."
+        } else {
+            "No clipboard tool found; copy the lines above. Totals only: no paths, projects or names."
+        };
+        eprintln!(
+            "{}",
+            Painter::new(ui::color_enabled(false, ui::stderr_is_tty())).dim(note)
+        );
+    }
+    text
 }
 
 fn render_profile(run: &ScanRun, p: &Painter) -> String {
@@ -248,7 +268,7 @@ fn render(run: &ScanRun, args: &ScanArgs, p: &Painter, paths: &PathShortener) ->
 
 /// What coding agents' worktrees hold that `clean` can take back safely.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-struct Leftovers {
+pub(crate) struct Leftovers {
     /// `REMOVABLE` worktrees, whole (`clean --worktrees`).
     worktrees: u64,
     /// Git-ignored build output in the worktrees that stay
@@ -257,7 +277,7 @@ struct Leftovers {
 }
 
 impl Leftovers {
-    fn of(findings: &[Finding], now: SystemTime) -> Self {
+    pub(crate) fn of(findings: &[Finding], now: SystemTime) -> Self {
         let mut l = Leftovers::default();
         for f in findings
             .iter()
@@ -279,7 +299,7 @@ impl Leftovers {
         l
     }
 
-    fn total(self) -> u64 {
+    pub(crate) fn total(self) -> u64 {
         self.worktrees + self.build_output
     }
 }

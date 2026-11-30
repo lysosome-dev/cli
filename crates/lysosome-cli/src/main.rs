@@ -10,6 +10,7 @@ mod pick;
 mod plans;
 mod progress;
 mod scan;
+mod share;
 mod summary;
 mod ui;
 mod worktrees;
@@ -81,6 +82,7 @@ Examples:
   lysosome scan --json > scan.json        Versioned JSON (schema/lysosome.schema.json)
   lysosome scan --summary --json --top 10 Totals and the 10 biggest items only
   lysosome scan --profile                 Show phase and detector timings on stderr
+  lysosome scan --share                   A card of totals to post (copied; no paths)
 
 Nothing is ever changed.";
 
@@ -265,6 +267,10 @@ pub struct ScanCmdArgs {
     /// Skip machine-wide caches, AI models, Docker, Xcode, Android and editor data
     #[arg(long)]
     pub no_system: bool,
+
+    /// Print a short card of totals to post (no paths or names) and copy it
+    #[arg(long, conflicts_with_all = ["json", "summary"])]
+    pub share: bool,
 }
 
 /// Options shared by `scan` and `worktrees`.
