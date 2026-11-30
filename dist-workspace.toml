@@ -43,3 +43,7 @@ publish-jobs = ["./publish-crates"]
 # Job-level permissions replace the workflow's, so give the publish job
 # read access for actions/checkout (needed if the repo is ever private).
 github-custom-job-permissions = { "publish-crates" = { contents = "read" } }
+# GitHub retired the macos-14 image dist 0.33 picks for aarch64-apple-darwin
+# ("The configuration 'macos-14-arm64-us-default' is not supported").
+[dist.github-custom-runners]
+aarch64-apple-darwin = "macos-15"
