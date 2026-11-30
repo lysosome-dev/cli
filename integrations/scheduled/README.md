@@ -16,7 +16,7 @@ Only `REMOVABLE` items in tier `regenerable`, the same as `lysosome clean --yes`
 - Xcode DerivedData and other cheap caches
 - dormant git worktrees under `LYSOSOME_ROOTS` that are clean and merged or fully pushed (`git worktree remove`, the branch is kept)
 
-It never cleans `REVIEW` items (dirty, unpushed, locked), `node_modules`, AI models or Docker images. Those are tier `regenerable_expensive` and need you to ask. Every item is re-checked right before acting. Files go to the Trash, so the space comes back once you empty it. A worktree that a live Claude Code session is still working in is kept, however long it has been idle (from the release after 0.4.1).
+It never cleans `REVIEW` items (dirty, unpushed, locked), `node_modules`, AI models or Docker images. Those are tier `regenerable_expensive` and need you to ask. Every item is re-checked right before acting. Files go to the Trash, so the space comes back once you empty it. A worktree that a live Claude Code session is still working in is kept, however long it has been idle (from 0.5.0).
 
 ## Install on macOS (2 minutes)
 
