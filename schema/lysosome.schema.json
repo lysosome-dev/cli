@@ -259,7 +259,7 @@
           "$ref": "#/$defs/bytes"
         },
         "live_session": {
-          "description": "A running coding-agent session whose working folder is this worktree or inside it (Claude Code records sessions in ~/.claude/sessions/<pid>.json; the process must be alive). Such a worktree is always ACTIVE. null otherwise. Added in 0.5.0; may be absent in older output.",
+          "description": "A running coding-agent session whose working folder is this worktree or inside it (Claude Code records sessions in ~/.claude/sessions/<pid>.json; the process must be alive). Such a worktree is always ACTIVE. null otherwise. Added in 0.5.1; may be absent in older output.",
           "oneOf": [
             {
               "type": "object",
@@ -274,7 +274,7 @@
           ]
         },
         "nested_worktrees": {
-          "description": "Linked worktrees (of other repositories) inside this one, e.g. per-sub-repo worktrees of a multi-repo workspace, deepest first. Listed only when this worktree is REMOVABLE, which requires every nested one to be REMOVABLE too (otherwise it is REVIEW: \"holds worktree <path>, which is <STATUS>\"). `clean` re-checks each and removes it through its own repository before this one. Added in 0.5.0; may be absent in older output.",
+          "description": "Linked worktrees (of other repositories) inside this one, e.g. per-sub-repo worktrees of a multi-repo workspace, deepest first. Listed only when this worktree is REMOVABLE, which requires every nested one to be REMOVABLE too (otherwise it is REVIEW: \"holds worktree <path>, which is <STATUS>\"). `clean` re-checks each and removes it through its own repository before this one. Added in 0.5.1; may be absent in older output.",
           "type": "array",
           "items": {
             "type": "object",

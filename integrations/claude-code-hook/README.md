@@ -19,7 +19,7 @@ Then it returns at once and, in the background, waits for the Claude Code proces
 lysosome clean <worktree> --worktrees --days 0 --depth 1 --only worktree:<worktree> --yes
 ```
 
-The script never deletes anything itself. `lysosome clean` re-checks the worktree right before acting. It keeps the worktree if it's dirty, has untracked files, is locked, holds commits that aren't merged or pushed, or has another live Claude Code session working in it (that last check is in 0.5.0 and later). Removal is `git worktree remove` (never `--force`), and the branch is kept. Ignored files that aren't build output (`.env`, local databases) go to the Trash first.
+The script never deletes anything itself. `lysosome clean` re-checks the worktree right before acting. It keeps the worktree if it's dirty, has untracked files, is locked, holds commits that aren't merged or pushed, or has another live Claude Code session working in it (that last check is in 0.5.1 and later). Removal is `git worktree remove` (never `--force`), and the branch is kept. Ignored files that aren't build output (`.env`, local databases) go to the Trash first.
 
 ## Install (2 minutes)
 

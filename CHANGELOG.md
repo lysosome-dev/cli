@@ -7,7 +7,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-## [0.5.0] - 2026-11-30
+## [0.5.1] - 2026-11-30
+
+The first release with everything below. 0.5.0 was tagged but never
+released: its build failed on a retired macOS runner (#81), so there are no
+0.5.0 binaries or crates.
 
 ### Security
 
@@ -367,8 +371,8 @@ First release.
   and a Homebrew tap (`brew install lysosome-dev/tap/lysosome`). Archives
   include man pages and shell completions.
 
-[Unreleased]: https://github.com/lysosome-dev/cli/compare/v0.5.0...HEAD
-[0.5.0]: https://github.com/lysosome-dev/cli/compare/v0.4.1...v0.5.0
+[Unreleased]: https://github.com/lysosome-dev/cli/compare/v0.5.1...HEAD
+[0.5.1]: https://github.com/lysosome-dev/cli/compare/v0.4.1...v0.5.1
 [0.4.1]: https://github.com/lysosome-dev/cli/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/lysosome-dev/cli/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/lysosome-dev/cli/compare/v0.2.1...v0.3.0
