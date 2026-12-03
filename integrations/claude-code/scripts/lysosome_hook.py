@@ -223,6 +223,10 @@ def session_end():
 
 def worker(top, session_id, reason, pid):
     d = data_dir()
+    # Let the session finish exiting first: while its process runs, the CLI
+    # reports the worktree as ACTIVE.
+    if reason in ENDED:
+        wait_exit(pid)
     # --days 0: is the task finished (clean, merged or pushed), not "is it old".
     rep = run_cli(["worktrees", top, "--json", "--days", "0", "--depth", "1", "--progress", "off"], 120)
     if not rep:
@@ -252,9 +256,8 @@ def worker(top, session_id, reason, pid):
     # never REVIEW: `lysosome clean` re-checks all of it before acting.
     act = mode in ("strip-merged", "remove-merged") and reason in ENDED and entry["merged"]
     if act:
-        # Let the session finish exiting, then never pull a folder out from
-        # under a shell, another session or a running dev server.
-        wait_exit(pid)
+        # Never pull a folder out from under a shell, another session or a
+        # running dev server.
         if in_use(top) or GLOB & set(f["path"]):
             act = False
             entry["skipped"] = "in use"

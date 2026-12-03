@@ -259,7 +259,7 @@
           "$ref": "#/$defs/bytes"
         },
         "live_session": {
-          "description": "A running coding-agent session whose working folder is this worktree or inside it (Claude Code records sessions in ~/.claude/sessions/<pid>.json; the process must be alive). Such a worktree is always ACTIVE. null otherwise. Added in 0.5.1; may be absent in older output.",
+          "description": "A running coding-agent session whose working folder is this worktree or inside it (a live Claude Code session record in ~/.claude/sessions/<pid>.json, or a running claude process whose current folder is there). Such a worktree is always ACTIVE. null otherwise. Added in 0.5.1; may be absent in older output.",
           "oneOf": [
             {
               "type": "object",
