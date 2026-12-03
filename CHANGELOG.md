@@ -7,6 +7,15 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Security
+
+- **A running `claude` process protects its folder even without a session
+  record.** Records can be missing (older Claude Code, a cleared or different
+  config folder), so lysosome also lists this user's running Claude Code
+  processes and their current folder (macOS: `proc_pidinfo`, Linux:
+  `/proc/<pid>/cwd`; the same answer as `pgrep claude` + `lsof -d cwd`, with
+  no tools spawned). Each one counts as a live session in that folder.
+
 ## [0.5.1] - 2026-11-30
 
 The first release with everything below. 0.5.0 was tagged but never
