@@ -288,3 +288,21 @@ fn never_tidies_a_worktree_another_process_is_working_in() {
     assert_eq!(r[0]["skipped"], "in use");
     assert!(r[0]["action"].is_null());
 }
+
+/// Anthropic's directory refuses hooks, scripts and pre-approved shell access,
+/// and it follows main, so the skills-only edition has to stay that way.
+#[test]
+fn directory_edition_is_skills_only() {
+    let dir = repo_root().join("integrations/claude-directory");
+    let p: Value =
+        serde_json::from_str(&fs::read_to_string(dir.join(".claude-plugin/plugin.json")).unwrap())
+            .unwrap();
+    assert_eq!(p["name"], "lysosome", "the listing's name can't change");
+    for banned in ["hooks", "scripts", ".mcp.json"] {
+        assert!(!dir.join(banned).exists(), "{banned} isn't allowed");
+    }
+    for s in ["status", "tidy"] {
+        let md = fs::read_to_string(dir.join(format!("skills/{s}/SKILL.md"))).unwrap();
+        assert!(!md.contains("allowed-tools"), "{s} pre-approves nothing");
+    }
+}

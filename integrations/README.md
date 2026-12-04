@@ -5,6 +5,7 @@ Ready-to-paste recipes that wire lysosome into how you already work, so disk get
 | Recipe | What it does | Platforms |
 |---|---|---|
 | [`claude-code/`](claude-code/) | Claude Code plugin: reports what sessions leave behind, `/lysosome:status`, `/lysosome:tidy`, optional auto-tidy on session end | macOS, Linux |
+| [`claude-directory/`](claude-directory/) | Skills-only edition of the plugin, for Anthropic's plugin directory: no hooks or scripts | macOS, Linux |
 | [`claude-code-hook/`](claude-code-hook/) | One `SessionEnd` hook, no plugin: removes the session's worktree when its PR is merged | macOS, Linux |
 | [`scheduled/`](scheduled/) | launchd agent or systemd timer: cleans the safe tier hourly and warns when free space is low | macOS, Linux |
 | [`mcp/`](mcp/) | MCP config for Claude Code, Claude Desktop, Cursor and Codex | any |

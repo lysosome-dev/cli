@@ -1,0 +1,14 @@
+{
+  "name": "lysosome",
+  "displayName": "lysosome",
+  "version": "0.1.0",
+  "description": "Find and safely reclaim the disk that coding agents leave behind: finished worktrees, build output and dependencies. Skills for the open-source lysosome CLI, which previews every cleanup first.",
+  "author": {
+    "name": "lysosome.dev",
+    "url": "https://lysosome.dev"
+  },
+  "homepage": "https://lysosome.dev",
+  "repository": "https://github.com/lysosome-dev/cli",
+  "license": "MIT",
+  "keywords": ["worktrees", "disk-cleanup", "disk-space", "cleanup"]
+}
