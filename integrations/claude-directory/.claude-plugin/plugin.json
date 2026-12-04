@@ -9,6 +9,10 @@
   },
   "homepage": "https://lysosome.dev",
   "repository": "https://github.com/lysosome-dev/cli",
+  "documentationUrl": "https://github.com/lysosome-dev/cli#readme",
+  "supportUrl": "https://github.com/lysosome-dev/cli/issues",
+  "privacyPolicyUrl": "https://lysosome.dev/privacy",
+  "termsOfServiceUrl": "https://lysosome.dev/terms",
   "license": "MIT",
   "keywords": ["worktrees", "disk-cleanup", "disk-space", "cleanup"]
 }
