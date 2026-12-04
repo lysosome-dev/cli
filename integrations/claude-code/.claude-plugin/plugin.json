@@ -1,7 +1,7 @@
 {
   "name": "lysosome",
   "displayName": "lysosome",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Agents that clean up after themselves: notices the git worktrees Claude Code sessions leave behind, reports what is safe to reclaim, and (opt-in) tidies merged ones when the session ends. Uses the lysosome CLI, whose safety rules decide what may go.",
   "author": {
     "name": "lysosome.dev",
