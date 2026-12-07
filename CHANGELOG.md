@@ -7,6 +7,17 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Opt-in, off-by-default anonymous MCP usage events.** `lysosome telemetry
+  on|off|status|reset`. Nothing is sent unless you turn it on yourself; no
+  prompt or MCP tool call can. When on, `lysosome mcp` sends the event name,
+  tool, clean mode, error flag, a bucketed item count, the MCP client name and
+  version, the lysosome version, OS family and a random install id: never
+  paths, names, sizes or tool arguments. Batches go through your system
+  `curl` in the background (3 s timeout). `lysosome mcp --offline`,
+  `LYSOSOME_TELEMETRY=0` and `DO_NOT_TRACK=1` always win.
+
 ### Security
 
 - **A running `claude` process protects its folder even without a session

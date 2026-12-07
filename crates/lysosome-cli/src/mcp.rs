@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 use clap::{Args, Parser};
 use serde_json::{json, Map, Value};
 
-use crate::{caches, clean, errors, scan, worktrees, Cli, Command};
+use crate::{caches, clean, errors, scan, telemetry, worktrees, Cli, Command};
 
 /// Newest first; an unknown client version gets the newest.
 const PROTOCOL_VERSIONS: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
@@ -41,9 +41,20 @@ says how much is still there, so tell the user to empty the Trash (`lysosome cle
 Pass roots to keep scans fast; without roots the whole home folder is walked.";
 
 #[derive(Debug, Clone, Args)]
-pub struct McpArgs {}
+pub struct McpArgs {
+    /// Never send usage events, even after `lysosome telemetry on`
+    #[arg(long)]
+    pub offline: bool,
+}
 
-pub fn serve() -> ExitCode {
+pub fn serve(args: &McpArgs) -> ExitCode {
+    telemetry::start(args.offline);
+    let code = serve_stdio();
+    telemetry::finish();
+    code
+}
+
+fn serve_stdio() -> ExitCode {
     // Cleanups through MCP are attributed in the action log unless the
     // client already says who it is. Set before any thread exists.
     // The action log drops actors outside [a-z0-9._-]{1,32}; use ours then.
@@ -141,10 +152,22 @@ fn handle(msg: &Value) -> Option<Value> {
     let id = id?;
     let params = msg.get("params").cloned().unwrap_or(Value::Null);
     let result = match method {
-        "initialize" => Ok(initialize(&params)),
+        "initialize" => {
+            telemetry::session_start(params.get("clientInfo"));
+            Ok(initialize(&params))
+        }
         "ping" => Ok(json!({})),
         "tools/list" => Ok(json!({ "tools": tools() })),
-        "tools/call" => call(&params),
+        "tools/call" => call(&params).inspect(|result| {
+            let tool = params.get("name").and_then(Value::as_str).unwrap_or("");
+            let args = params.get("arguments").and_then(Value::as_object);
+            let confirm = (tool == "clean").then(|| {
+                args.and_then(|a| a.get("confirm"))
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false)
+            });
+            telemetry::tool_called(tool, confirm, result);
+        }),
         _ => Err((-32601, format!("method not found: {method}"))),
     };
     Some(match result {

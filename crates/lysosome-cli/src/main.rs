@@ -12,6 +12,7 @@ mod progress;
 mod scan;
 mod share;
 mod summary;
+mod telemetry;
 mod ui;
 mod worktrees;
 
@@ -181,7 +182,10 @@ Setup:
                                                    Cursor (.cursor/mcp.json)
   codex mcp add lysosome -- lysosome mcp           Codex
 
---skip applies to every call: lysosome mcp --skip ~/big-archive";
+--skip applies to every call: lysosome mcp --skip ~/big-archive
+
+Usage events: none unless you ran `lysosome telemetry on` (off by default;
+--offline keeps them off). See `lysosome telemetry --help`.";
 
 #[derive(Debug, Parser)]
 #[command(
@@ -253,6 +257,10 @@ enum Command {
     /// Serve scan, worktrees, caches and clean to AI agents over MCP (stdio)
     #[command(after_help = MCP_HELP)]
     Mcp(mcp::McpArgs),
+
+    /// Opt-in anonymous MCP usage events: status, on, off (off by default)
+    #[command(after_help = telemetry::TELEMETRY_HELP)]
+    Telemetry(telemetry::TelemetryArgs),
 }
 
 /// `lysosome worktrees` takes the same options as `lysosome scan`.
@@ -354,7 +362,8 @@ fn main() -> ExitCode {
         Some(Command::Worktrees(args)) => worktrees::run(args, &cli.global),
         Some(Command::Caches(args)) => caches::run(args, &cli.global),
         Some(Command::Completions(args)) => completions::completions(Cli::command(), args),
-        Some(Command::Mcp(_)) => return mcp::serve(),
+        Some(Command::Mcp(args)) => return mcp::serve(args),
+        Some(Command::Telemetry(args)) => telemetry::run(args),
         Some(Command::Clean(args)) => match clean::run(args, &cli.global) {
             Ok(out) => {
                 failed = out.failed;
@@ -420,7 +429,7 @@ impl Command {
             Command::Worktrees(a) => a.json,
             Command::Caches(a) => a.json,
             Command::Clean(a) => a.json,
-            Command::Completions(_) | Command::Mcp(_) => false,
+            Command::Completions(_) | Command::Mcp(_) | Command::Telemetry(_) => false,
         }
     }
 }
