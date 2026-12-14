@@ -1,10 +1,10 @@
 {
   "name": "lysosome",
   "displayName": "lysosome",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Find and safely reclaim the disk that coding agents leave behind: finished worktrees, build output and dependencies. Skills for the open-source lysosome CLI, which previews every cleanup first.",
   "author": {
-    "name": "lysosome.dev",
+    "name": "lysosome-dev",
     "url": "https://lysosome.dev"
   },
   "homepage": "https://lysosome.dev",
