@@ -38,8 +38,10 @@ Merging to main deploys nothing by itself. Releases (cargo-dist binaries, crates
 - Permission-denied folders are skipped and counted, never fatal.
 - macOS-only code behind `cfg(target_os = "macos")`; keep Linux compiling.
 - Branches: `feature/…`, `fix/…`, `chore/…`, `docs/…`. Never commit to main; squash-merge PRs.
+- Keep FEATURES.md current when you ship a user-visible feature (CLI, desktop app or site): add or edit its line, and move `unreleased` lines to `shipped` at release.
 
 ## Docs
 - `docs/SPEC.md` — spec and safety rules
+- `FEATURES.md` — what lysosome does today, one capability per line
 - `schema/` — `--json` contract
 - `CONTRIBUTING.md`, `SECURITY.md`
