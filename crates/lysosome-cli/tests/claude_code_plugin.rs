@@ -301,8 +301,21 @@ fn directory_edition_is_skills_only() {
     for banned in ["hooks", "scripts", ".mcp.json"] {
         assert!(!dir.join(banned).exists(), "{banned} isn't allowed");
     }
+    assert!(
+        !p["author"]["name"].as_str().unwrap().contains('.'),
+        "the author's name isn't a domain"
+    );
+    // The directory's text check refuses web addresses and install steps
+    // anywhere but plugin.json's link fields.
+    let readme = fs::read_to_string(dir.join("README.md")).unwrap();
     for s in ["status", "tidy"] {
         let md = fs::read_to_string(dir.join(format!("skills/{s}/SKILL.md"))).unwrap();
         assert!(!md.contains("allowed-tools"), "{s} pre-approves nothing");
+        assert!(md.contains("--no-gh"), "{s} sends nothing off the machine");
+        for text in [&md, &readme] {
+            for banned in ["http", "lysosome.dev", "install", "README.md"] {
+                assert!(!text.contains(banned), "{s}/README mentions {banned}");
+            }
+        }
     }
 }
