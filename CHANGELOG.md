@@ -40,6 +40,12 @@ All notable changes to this project are documented here. The format follows
   skipped the item with "`conda` is no longer on PATH". It now runs the conda
   that owns that install's `pkgs` folder by full path (`<install>/condabin/conda`),
   which also means it never cleans another install's cache by mistake.
+- **A cleanup command stopped at the timeout says why and what to do.**
+  Instead of a bare `timed out after 900s`, the result names the command,
+  what it last printed, and how to retry (run it yourself, clean again later,
+  or raise `LYSOSOME_CLEAN_TIMEOUT_SECS`). Space it freed before it was
+  stopped (a `pnpm store prune` deletes as it goes) now counts as freed
+  instead of 0.
 
 ## [0.5.1] - 2026-11-30
 

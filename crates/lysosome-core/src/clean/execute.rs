@@ -1015,11 +1015,27 @@ impl<'a> Executor<'a> {
             Err(e) => return ItemResult::fail(dest, format!("could not run `{}`: {e}", argv[0])),
         };
         drop(scratch);
+        // Measure what's left when the finding is a real folder; otherwise
+        // trust the scan's estimate.
+        let measured_freed = || match path {
+            Some(p) => {
+                let left = match fs::symlink_metadata(p) {
+                    Ok(m) if m.is_dir() => recheck::measure_dir(p).map_or(0, |(s, _)| s),
+                    Ok(_) => crate::size::allocated_size(p),
+                    Err(_) => 0,
+                };
+                Some(planned.saturating_sub(left))
+            }
+            None => None,
+        };
         if out.timed_out {
-            return ItemResult::fail(
-                dest,
-                format!("timed out after {}s", self.command_timeout.as_secs()),
-            );
+            // A bare "timed out" leaves the user nothing to do (a pnpm store
+            // prune that normally takes seconds once hung for the whole
+            // timeout). Say what was stopped, what it last printed, how to
+            // retry, and count anything it freed before it was stopped.
+            let mut r = ItemResult::fail(dest, timeout_message(argv, self.command_timeout, &out));
+            r.freed_bytes = measured_freed().unwrap_or(0);
+            return r;
         }
         if !out.success {
             let code = out
@@ -1035,19 +1051,6 @@ impl<'a> Executor<'a> {
                 },
             );
         }
-        // Measure what's left when the finding is a real folder; otherwise
-        // trust the scan's estimate.
-        let measured_freed = || match path {
-            Some(p) => {
-                let left = match fs::symlink_metadata(p) {
-                    Ok(m) if m.is_dir() => recheck::measure_dir(p).map_or(0, |(s, _)| s),
-                    Ok(_) => crate::size::allocated_size(p),
-                    Err(_) => 0,
-                };
-                Some(planned.saturating_sub(left))
-            }
-            None => None,
-        };
         // Some tools (Homebrew) print an error and still exit 0: that is a
         // failure, not "done".
         if let Some(err) = out.reported_error() {
@@ -1069,6 +1072,29 @@ impl<'a> Executor<'a> {
             if s.is_empty() { "ok".to_string() } else { s },
         )
     }
+}
+
+/// Failure message for a cleanup command stopped at the timeout: the
+/// command, what it last printed (if anything), and what the user can do.
+fn timeout_message(argv: &[String], timeout: Duration, out: &process::ProcOutput) -> String {
+    let cmd = argv.join(" ");
+    let mut msg = format!(
+        "`{cmd}` was still running after {}s and was stopped",
+        timeout.as_secs()
+    );
+    let last = out.summary();
+    if last.is_empty() {
+        msg.push_str(" (it printed nothing)");
+    } else {
+        write!(msg, " (last output: {last})").ok();
+    }
+    write!(
+        msg,
+        "; another `{}` may have been using the same files: run `{cmd}` yourself to see where it stops, or clean again later (LYSOSOME_CLEAN_TIMEOUT_SECS sets the limit)",
+        argv[0]
+    )
+    .ok();
+    msg
 }
 
 /// An empty folder that cleanup commands run in, removed afterwards.
