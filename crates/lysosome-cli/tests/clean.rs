@@ -711,6 +711,37 @@ fn missing_tool_fallback_says_the_folder_was_trashed() {
         .any(|e| e["id"] == id.as_str() && e["outcome"] == "done"));
 }
 
+/// The factory run of 0.4.1: `uv` was installed when the cache was made but
+/// isn't on the PATH `clean` runs with. The uv cache is pure cache, so it is
+/// moved to the Trash instead of being skipped, and the result says why.
+#[test]
+fn uv_cache_is_trashed_when_uv_is_not_on_path() {
+    let fx = Fixture::new("make_caches.sh");
+    fs::remove_file(fx.p("bin/uv")).unwrap();
+    let cache = fx.p("home/.cache/uv");
+    fs::create_dir_all(cache.join("wheels-v5/pypi")).unwrap();
+    fs::write(cache.join("wheels-v5/pypi/six.whl"), vec![7u8; 8192]).unwrap();
+
+    let out = caches_cmd(&fx)
+        .args(["clean", "--caches", "--only", "uv-cache", "--yes", "--json"])
+        .output()
+        .unwrap();
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    validate(&doc);
+    assert!(out.status.success(), "{doc:#}");
+    let items = doc["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1, "{doc:#}");
+    let uv = &items[0];
+    assert_eq!(uv["kind"], "uv-cache");
+    assert_eq!(uv["result"]["outcome"], "done", "{uv:#}");
+    let msg = uv["result"]["message"].as_str().unwrap();
+    assert!(msg.contains("`uv` is not on PATH"), "{msg}");
+    assert!(msg.contains("moved to the Trash"), "{msg}");
+    assert!(uv["result"]["freed_bytes"].as_u64().unwrap() >= 8192);
+    assert!(!cache.exists());
+    assert!(fx.trash().join("uv/wheels-v5/pypi/six.whl").exists());
+}
+
 /// Write an executable script.
 fn script(path: &Path, body: &str) {
     use std::os::unix::fs::PermissionsExt;
