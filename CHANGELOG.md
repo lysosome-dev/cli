@@ -27,6 +27,14 @@ All notable changes to this project are documented here. The format follows
   `/proc/<pid>/cwd`; the same answer as `pgrep claude` + `lsof -d cwd`, with
   no tools spawned). Each one counts as a live session in that folder.
 
+### Fixed
+
+- **conda caches are cleaned even when conda isn't on PATH.** `conda init`
+  only sets up login shells, so from a script, cron job or agent `clean`
+  skipped the item with "`conda` is no longer on PATH". It now runs the conda
+  that owns that install's `pkgs` folder by full path (`<install>/condabin/conda`),
+  which also means it never cleans another install's cache by mistake.
+
 ## [0.5.1] - 2026-11-30
 
 The first release with everything below. 0.5.0 was tagged but never
