@@ -47,6 +47,7 @@ pub fn run(args: &WorktreesArgs, global: &GlobalArgs) -> Result<String> {
         None => worktree::scan(&opts, &NoProgress)?,
     };
 
+    crate::debug::worktree_scan(&scan);
     for m in &scan.missing_roots {
         Reporter::warn(
             reporter.as_ref(),
