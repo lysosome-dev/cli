@@ -3,8 +3,10 @@
 mod caches;
 mod clean;
 mod completions;
+mod debug;
 mod errors;
 mod hint;
+mod install;
 mod mcp;
 mod pick;
 mod plans;
@@ -230,6 +232,11 @@ pub struct GlobalArgs {
     /// needs the same --skip as the scan that found its items
     #[arg(long = "skip", global = true, value_name = "PATH")]
     pub skip: Vec<std::path::PathBuf>,
+
+    /// Write a session log for issue reports (home folder shown as `~`, no
+    /// file contents) and print its path at the end
+    #[arg(long, global = true)]
+    pub debug: bool,
 }
 
 #[derive(Debug, Subcommand)]
@@ -335,13 +342,26 @@ impl NetArgs {
     }
 }
 
+/// Parse the arguments. `--version` also names the install method when it
+/// can be detected (Homebrew, cargo or a release binary).
+fn parse() -> Result<Cli, clap::Error> {
+    use clap::FromArgMatches;
+    let mut long = LONG_VERSION.to_string();
+    if let Some(m) = install::method() {
+        long.push_str(&format!("\ninstalled via: {m}"));
+    }
+    let long: &'static str = Box::leak(long.into_boxed_str());
+    let matches = Cli::command().long_version(long).try_get_matches()?;
+    Cli::from_arg_matches(&matches)
+}
+
 fn main() -> ExitCode {
     // Release-only man page generator; kept outside clap so it never shows
     // up in --help or shell completions.
     if let Some(code) = completions::generate_man_entry(Cli::command) {
         return code;
     }
-    let cli = match Cli::try_parse() {
+    let cli = match parse() {
         Ok(c) => c,
         Err(e) => return usage_error(e),
     };
@@ -349,6 +369,14 @@ fn main() -> ExitCode {
     let skip: Vec<PathBuf> = cli.global.skip.iter().map(|p| expand_tilde(p)).collect();
     lysosome_core::walk::set_skip_paths(&skip);
     let json = cli.command.as_ref().is_some_and(Command::json);
+    if cli.global.debug {
+        match &cli.command {
+            Some(Command::Scan(_)) => debug::start("scan"),
+            Some(Command::Worktrees(_)) => debug::start("worktrees"),
+            Some(Command::Clean(_)) => debug::start("clean"),
+            _ => {}
+        }
+    }
     let mut failed = false;
     let result = match &cli.command {
         None => {
@@ -372,6 +400,20 @@ fn main() -> ExitCode {
             Err(e) => Err(e),
         },
     };
+    if let Err(e) = &result {
+        debug::log(&format!("error: {e:#}"));
+    }
+    let code = finish(result, failed, json, &cli.global);
+    debug::finish();
+    code
+}
+
+fn finish(
+    result: anyhow::Result<String>,
+    failed: bool,
+    json: bool,
+    global: &GlobalArgs,
+) -> ExitCode {
     match result {
         Ok(output) => {
             let mut stdout = std::io::stdout().lock();
@@ -402,8 +444,7 @@ fn main() -> ExitCode {
                 // Machine-readable on stdout (schema/error.schema.json).
                 let _ = std::io::stdout().write_all(errors::json(&err).as_bytes());
             } else {
-                let p =
-                    ui::Painter::new(ui::color_enabled(cli.global.no_color, ui::stderr_is_tty()));
+                let p = ui::Painter::new(ui::color_enabled(global.no_color, ui::stderr_is_tty()));
                 eprintln!(
                     "{} {}",
                     p.paint("error:", owo_colors::Style::new().red().bold()),

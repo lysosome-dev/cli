@@ -277,6 +277,7 @@ pub fn run(args: &CleanArgs, global: &GlobalArgs) -> Result<CleanOutput> {
     if let Some(s) = &spinner {
         s.clear();
     }
+    crate::debug::scan_run(&scan);
     if scan.all_failed() {
         let err = scan.runs.iter_mut().find_map(|r| r.error.take());
         return Err(err.map(anyhow::Error::from).unwrap_or_else(|| {
@@ -558,6 +559,10 @@ pub fn run(args: &CleanArgs, global: &GlobalArgs) -> Result<CleanOutput> {
             j.trashed_bytes.fetch_add(r.trashed_bytes, Ordering::SeqCst);
             *j.current.lock().unwrap_or_else(|e| e.into_inner()) = item.id.clone();
         }
+        crate::debug::log(&format!(
+            "item {:?} {:?} {}: {}",
+            r.outcome, item.action, item.id, r.message
+        ));
         if stream {
             print_now(&result_line(item, r, &p, &shortener));
         }

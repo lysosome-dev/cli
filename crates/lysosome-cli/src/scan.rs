@@ -69,6 +69,7 @@ pub fn run(cmd: &ScanCmdArgs, global: &GlobalArgs) -> Result<String> {
     if let Some(s) = &spinner {
         s.clear();
     }
+    crate::debug::scan_run(&run);
 
     if run.all_failed() || run.project_detectors_failed() {
         let err = run.runs.iter_mut().find_map(|r| r.error.take());
