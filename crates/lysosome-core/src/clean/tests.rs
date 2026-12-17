@@ -544,7 +544,66 @@ fn commands_run_without_a_shell_and_failures_are_reported() {
     assert!(missing.message.contains("no longer on PATH"));
 }
 
-/// `bun pm cache rm` exits 1 ("No package.json was found ... Run bun init")
+/// A cleanup command that hangs (a `pnpm store prune` once ran out the
+/// whole 900s timeout) fails with a message the user can act on, and what
+/// it freed before it was stopped is still counted.
+#[test]
+fn a_command_stopped_at_the_timeout_says_why_and_counts_what_it_freed() {
+    use std::os::unix::fs::PermissionsExt;
+    let t = tempfile::tempdir().unwrap();
+    let base = t.path().canonicalize().unwrap();
+    let bin = base.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let store = base.join("home/store");
+    std::fs::create_dir_all(&store).unwrap();
+    std::fs::write(store.join("unused"), vec![7u8; 64 * 1024]).unwrap();
+    std::fs::write(store.join("used"), vec![7u8; 64 * 1024]).unwrap();
+    let planned = crate::size::allocated_size(&store.join("unused"))
+        + crate::size::allocated_size(&store.join("used"));
+    let tool = bin.join("hangclean");
+    std::fs::write(
+        &tool,
+        format!(
+            "#!/bin/sh\nrm '{}'\necho 'Removed 1 package'\nexec sleep 30\n",
+            store.join("unused").display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let mut f = cache_cmd("hangclean", Tier::Regenerable, planned);
+    f.id = format!("hangclean:{}", store.display());
+    f.path = store.clone();
+    let p = plan(&[f], &Selection::default(), PlanOptions::default());
+    assert_eq!(p.items.len(), 1);
+
+    let trash = DirTrash::new(base.join("t"));
+    let mut ex = Executor::new(&trash, base.join("home"), None);
+    ex.path_env = Some(bin.as_os_str().to_owned());
+    ex.command_timeout = Duration::from_secs(1);
+    let started = std::time::Instant::now();
+    let r = ex.execute(&p, &mut |_, _, _| {}).unwrap().remove(0);
+    assert!(
+        started.elapsed() < Duration::from_secs(20),
+        "it was stopped"
+    );
+    assert_eq!(r.outcome, Outcome::Failed);
+    for want in [
+        "`hangclean clean` was still running after 1s and was stopped",
+        "last output: Removed 1 package",
+        "run `hangclean clean` yourself",
+    ] {
+        assert!(r.message.contains(want), "{want:?} in {:?}", r.message);
+    }
+    assert!(
+        r.freed_bytes > 0 && r.freed_bytes < planned,
+        "counts only the file it removed: {} of {planned}",
+        r.freed_bytes
+    );
+    assert!(store.join("used").exists());
+}
+
+/// `bun pm cache rm` exits 1("No package.json was found ... Run bun init")
 /// unless its folder holds a package.json, wherever `lysosome` was started.
 /// Commands run in a scratch folder, which bun gets a stub package.json in.
 #[test]
