@@ -1220,21 +1220,36 @@ fn held_back(o: &mut String, plan: &Plan, args: &CleanArgs, sel: &Selection, p: 
 fn result_line(item: &PlanItem, r: &ItemResult, p: &Painter, paths: &PathShortener) -> String {
     let target = target_of(item, paths);
     match r.outcome {
-        Outcome::Done => format!(
-            "    {}  {}  {}  {}\n",
-            p.paint("✓", Style::new().green().bold()),
-            pad_left(&human_bytes(r.freed_bytes), 8),
-            pad_right(
-                match item.action {
-                    ActionKind::WorktreeRemove => "removed",
-                    ActionKind::Command => "ran",
-                    ActionKind::Trash => "trashed",
-                    ActionKind::Delete => "deleted",
-                },
-                7
-            ),
-            worktrees::path_cell(&target, p, false),
-        ),
+        Outcome::Done => {
+            // A command item whose tool was missing had its folder trashed
+            // (or deleted) instead: say what really happened, and why.
+            let fallback = item.action == ActionKind::Command
+                && r.destination.as_deref().is_some_and(|d| d != "command");
+            let verb = match item.action {
+                ActionKind::WorktreeRemove => "removed",
+                ActionKind::Command if !fallback => "ran",
+                ActionKind::Delete => "deleted",
+                ActionKind::Command if r.destination.as_deref() == Some("deleted permanently") => {
+                    "deleted"
+                }
+                ActionKind::Command | ActionKind::Trash => "trashed",
+            };
+            let mut line = format!(
+                "    {}  {}  {}  {}\n",
+                p.paint("✓", Style::new().green().bold()),
+                pad_left(&human_bytes(r.freed_bytes), 8),
+                pad_right(verb, 7),
+                worktrees::path_cell(&target, p, false),
+            );
+            if fallback && !r.message.is_empty() {
+                line.push_str(&format!(
+                    "    {}  {}\n",
+                    " ".repeat(1 + 2 + 8 + 2 + 7),
+                    p.dim(format!("└ {}", r.message)),
+                ));
+            }
+            line
+        }
         Outcome::Skipped => format!(
             "    {}  {}  {}  {}\n    {}  {}\n",
             p.paint("↷", Style::new().yellow().bold()),

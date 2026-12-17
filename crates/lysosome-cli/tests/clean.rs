@@ -681,6 +681,36 @@ fn command_cleanups_run_the_tool_and_failures_are_reported_per_item() {
         .any(|e| e["outcome"] == "failed" && e["command"][0] == "brew"));
 }
 
+/// Regression test: a cache whose tool is gone (here `yarn`, a Yarn 2+
+/// global cache) is trashed instead, and the human output says so rather
+/// than claiming the tool ran.
+#[test]
+fn missing_tool_fallback_says_the_folder_was_trashed() {
+    let fx = Fixture::new("make_caches.sh");
+    let berry = fx.p("home/.yarn/berry/cache");
+    fs::create_dir_all(&berry).unwrap();
+    fs::write(berry.join("left-pad-npm-1.3.0.zip"), vec![b'x'; 64 * 1024]).unwrap();
+    let id = format!("yarn-cache:{}", berry.display());
+
+    let out = caches_cmd(&fx)
+        .args(["clean", "--only", &id, "--yes"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{text}");
+    assert!(!berry.exists(), "{text}");
+    assert!(text.contains("trashed"), "{text}");
+    assert!(!text.contains(" ran "), "{text}");
+    assert!(
+        text.contains("`yarn` is not on PATH, so the cache folder was moved to the Trash instead"),
+        "{text}"
+    );
+    let log = fx.log_lines_at(&fx.p("home"));
+    assert!(log
+        .iter()
+        .any(|e| e["id"] == id.as_str() && e["outcome"] == "done"));
+}
+
 /// Write an executable script.
 fn script(path: &Path, body: &str) {
     use std::os::unix::fs::PermissionsExt;
