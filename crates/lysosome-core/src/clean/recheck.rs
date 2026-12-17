@@ -457,7 +457,13 @@ pub(crate) fn repo_status(ctx: &Ctx<'_>, repo: &Path) -> Result<(Status, String)
 
 /// Resolve a command's program on PATH.
 pub(crate) fn program(ctx: &Ctx<'_>, argv0: &str) -> Result<PathBuf, String> {
-    process::which(argv0, ctx.path_env).ok_or_else(|| format!("`{argv0}` is no longer on PATH"))
+    process::which(argv0, ctx.path_env).ok_or_else(|| {
+        if argv0.contains('/') {
+            format!("`{argv0}` no longer exists or is not executable")
+        } else {
+            format!("`{argv0}` is no longer on PATH")
+        }
+    })
 }
 
 #[cfg(test)]

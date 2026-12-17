@@ -364,13 +364,26 @@ fn conda(env: &SystemEnv, ctx: &ScanContext<'_>) -> Vec<Finding> {
         .filter_map(super::real_dir)
         .filter(|p| seen.insert(p.clone()))
         .map(|p| {
+            let conda = own_conda(&p).map_or_else(|| "conda".into(), |c| c.display().to_string());
             item("conda-pkgs", p, "conda package cache")
-                .command(["conda", "clean", "--all", "--yes"])
+                .command([conda.as_str(), "clean", "--all", "--yes"])
                 .reason("package cache; files hard-linked into environments stay until those environments are removed, so this size is an upper bound")
                 .detail("size_is_upper_bound", true)
         })
         .collect();
     finish(items)
+}
+
+/// The conda that owns an install's `pkgs` folder (`<install>/condabin/conda`,
+/// else `<install>/bin/conda`). Running it by full path cleans that install's
+/// cache even when conda isn't on PATH (`conda init` only edits login shells),
+/// and never another install's when several are present.
+fn own_conda(pkgs: &Path) -> Option<PathBuf> {
+    let install = pkgs.parent()?;
+    ["condabin/conda", "bin/conda"]
+        .into_iter()
+        .map(|rel| install.join(rel))
+        .find(|p| super::tools::is_executable(p))
 }
 
 fn cargo(env: &SystemEnv, ctx: &ScanContext<'_>) -> Vec<Finding> {
@@ -485,6 +498,42 @@ mod tests {
     use super::*;
     use crate::model::Status;
     use crate::system::testutil::{bare_env, by_kind, ctx, write};
+
+    #[test]
+    fn conda_runs_the_installs_own_conda_by_full_path() {
+        use std::os::unix::fs::PermissionsExt;
+        let t = tempfile::tempdir().unwrap();
+        let h = t.path();
+        // The install's conda, not on PATH (bare_env has none).
+        write(&h.join("opt/anaconda3/pkgs/x"), 10_000);
+        let own = h.join("opt/anaconda3/condabin/conda");
+        write(&own, 10);
+        std::fs::set_permissions(&own, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // An install whose conda isn't executable falls back to `conda` on PATH.
+        write(&h.join("miniconda3/pkgs/x"), 10_000);
+        write(&h.join("miniconda3/bin/conda"), 10);
+        let all = conda(&bare_env(), &ctx(h));
+        let cmd = |pkgs: PathBuf| {
+            all.iter()
+                .find(|f| f.path == pkgs)
+                .and_then(|f| f.cleanup.as_ref())
+                .map(|c| c.command.clone())
+                .unwrap()
+        };
+        assert_eq!(
+            cmd(h.join("opt/anaconda3/pkgs")),
+            [
+                own.display().to_string().as_str(),
+                "clean",
+                "--all",
+                "--yes"
+            ]
+        );
+        assert_eq!(
+            cmd(h.join("miniconda3/pkgs")),
+            ["conda", "clean", "--all", "--yes"]
+        );
+    }
 
     #[test]
     fn finds_fallback_locations_without_tools() {
