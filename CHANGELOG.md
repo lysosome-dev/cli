@@ -18,6 +18,12 @@ All notable changes to this project are documented here. The format follows
   `curl` in the background (3 s timeout). `lysosome mcp --offline`,
   `LYSOSOME_TELEMETRY=0` and `DO_NOT_TRACK=1` always win.
 
+### Fixed
+
+- `clean` no longer says it "ran" a cache's tool when the tool was missing
+  from PATH and the cache folder went to the Trash instead: the row now says
+  `trashed` (or `deleted` with `--permanent`) and gives the reason underneath.
+
 ### Security
 
 - **A running `claude` process protects its folder even without a session
