@@ -15,10 +15,17 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 ```bash
-brew install lysosome-dev/tap/lysosome            # macOS / Linux, with man pages and completions
-cargo install --locked lysosome                   # from crates.io
-curl -fsSL https://lysosome.dev/install.sh | sh   # prebuilt binary into ~/.local/bin
+brew install lysosome-dev/tap/lysosome
 ```
+
+Then scan (read-only), and preview a clean (a dry run, nothing is changed):
+
+```bash
+lysosome scan ~/code
+lysosome clean ~/code        # shows the plan only; add --yes to move items to the Trash
+```
+
+Other ways to install: `cargo install --locked lysosome`, or `curl -fsSL https://lysosome.dev/install.sh | sh` (see [Install](#install)).
 
 ```text
 $ lysosome scan ~/code
@@ -38,10 +45,20 @@ $ lysosome scan ~/code
   …
   Scanned 22,055 folders under ~/code in 34.9s. Nothing was changed.
 
-$ lysosome clean --yes
+$ lysosome clean ~/code
   …
-  Reclaimed 5.7 GB (61 items)
+  Dry run. Nothing will be changed.
 ```
+
+### Safety guarantees
+
+- **Scanning is read-only.** It never writes, refreshes an index or takes a lock.
+- **Dry run by default.** `clean` changes nothing without `--yes`, and files go to the Trash.
+- **Never removes a dirty worktree**: uncommitted changes, untracked files, locked, or commits that are neither merged nor pushed.
+- **Never follows symlinks**, and only calls a folder an artifact if git ignores it.
+- **When unsure, `REVIEW`**, never `REMOVABLE`.
+
+Full list: [Safety rules](#safety-rules). Guides: [lysosome.dev/guides](https://lysosome.dev/guides/). `--json` contract: [`schema/`](schema/).
 
 Claude Code, Cursor and parallel agents create git worktrees constantly, and nothing cleans them up. Each dormant worktree drags its own `node_modules`, `target` or `.venv`. Add build artifacts, package caches, local AI models, Docker and Xcode data, and your SSD fills up fast.
 
