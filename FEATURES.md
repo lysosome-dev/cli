@@ -23,6 +23,7 @@ Versions: CLI 0.5.1 (MIT, Rust, macOS and Linux). Desktop app 1.0.1 (macOS on Ap
 - shipped: Docker images, build cache, volumes, the Docker Scout cache, and the free space inside Docker Desktop's disk image that a restart can trim. Docker is read only when it is already running. OrbStack data is shown for review.
 - shipped: Xcode DerivedData, DeviceSupport (iOS, watchOS, tvOS, visionOS), simulator runtimes, unavailable simulators and Archives (for review). macOS only.
 - shipped: Package caches for npm, pnpm (old store versions flagged), Yarn, Bun, pip, uv, conda, Cargo, Go, Gradle, Maven, Homebrew and CocoaPods.
+- unreleased: On Linux, the apt, dnf, libdnf5 and rpm-ostree system caches are listed for review with their size (partial when some folders can't be read) and the command to run yourself. They are report-only: lysosome never runs it, uses sudo or deletes them.
 - shipped: Android emulators and SDK system images. VS Code, Cursor and JetBrains caches.
 - shipped: App caches that no other detector owns: `~/Library/Caches` or `~/.cache` folders, Chromium browser profile caches, Electron app caches (Slack, Discord, …) and sandboxed apps' caches. Anything written in the last day is ACTIVE.
 - shipped: Sizes are measured like `du`, and hard links within an item are counted once.
