@@ -49,6 +49,7 @@ impl Fixture {
     /// Apply the isolated environment to a command.
     fn env<'a>(&self, cmd: &'a mut Command) -> &'a mut Command {
         cmd.env("HOME", self.dest.join("home"))
+            .env("LYSOSOME_SYSTEM_ROOT", self.dest.join("home"))
             .env("GIT_CONFIG_GLOBAL", self.dest.join("gitconfig"))
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("NO_COLOR", "1")
@@ -576,6 +577,7 @@ impl FakeGh {
                 "https://github.com/acme/app.git",
             ])
             .env("HOME", fx.dest.join("home"))
+            .env("LYSOSOME_SYSTEM_ROOT", fx.dest.join("home"))
             .env("GIT_CONFIG_GLOBAL", fx.dest.join("gitconfig"))
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .output()
@@ -762,6 +764,7 @@ fn git_in(fx: &Fixture, dir: &str, args: &[&str]) -> String {
         .args(["-C", fx.code().join(dir).to_str().unwrap()])
         .args(args)
         .env("HOME", fx.dest.join("home"))
+        .env("LYSOSOME_SYSTEM_ROOT", fx.dest.join("home"))
         .env("GIT_CONFIG_GLOBAL", fx.dest.join("gitconfig"))
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_AUTHOR_NAME", "t")
@@ -826,6 +829,7 @@ fn bare_command_starts_with_a_quick_start() {
     let out = Command::cargo_bin("lysosome")
         .unwrap()
         .env("HOME", t.path())
+        .env("LYSOSOME_SYSTEM_ROOT", t.path())
         .env("GIT_CONFIG_GLOBAL", t.path().join("gitconfig"))
         .output()
         .unwrap();
@@ -855,6 +859,7 @@ fn errors_suggest_a_fix_and_are_json_with_json() {
             .unwrap()
             .env("NO_COLOR", "1")
             .env("HOME", t.path())
+            .env("LYSOSOME_SYSTEM_ROOT", t.path())
             .args(args)
             .output()
             .unwrap()

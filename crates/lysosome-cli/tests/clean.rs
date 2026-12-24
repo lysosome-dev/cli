@@ -65,6 +65,7 @@ impl Fixture {
     fn cmd(&self) -> Command {
         let mut cmd = Command::cargo_bin("lysosome").unwrap();
         cmd.env("HOME", self.dest.join("home"))
+            .env("LYSOSOME_SYSTEM_ROOT", self.dest.join("home"))
             .env("GIT_CONFIG_GLOBAL", self.dest.join("gitconfig"))
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("NO_COLOR", "1")
@@ -97,6 +98,7 @@ impl Fixture {
             .arg(self.p(dir))
             .args(args)
             .env("HOME", self.dest.join("home"))
+            .env("LYSOSOME_SYSTEM_ROOT", self.dest.join("home"))
             .env("GIT_CONFIG_GLOBAL", self.dest.join("gitconfig"))
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env_remove("GIT_DIR")
@@ -571,6 +573,7 @@ fn caches_cmd(fx: &Fixture) -> Command {
     let mut cmd = Command::cargo_bin("lysosome").unwrap();
     cmd.env_clear()
         .env("HOME", fx.p("home"))
+        .env("LYSOSOME_SYSTEM_ROOT", fx.p("home"))
         .env("PATH", fx.p("bin"))
         .env("NO_COLOR", "1")
         .env("LYSOSOME_TOOL_TIMEOUT_MS", "12000")

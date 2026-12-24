@@ -48,6 +48,7 @@ impl Fixture {
             .unwrap()
             .env_clear()
             .env("HOME", self.home())
+            .env("LYSOSOME_SYSTEM_ROOT", self.home())
             .env("PATH", self.dest.join("bin"))
             .env("NO_COLOR", "1")
             // Generous because macOS scans brand-new scripts on first exec,

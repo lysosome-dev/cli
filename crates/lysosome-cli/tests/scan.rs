@@ -80,6 +80,7 @@ impl Fixture {
         cmd.env_clear()
             .env("PATH", &self.bin)
             .env("HOME", self.dest.join("home"))
+            .env("LYSOSOME_SYSTEM_ROOT", self.dest.join("home"))
             .env("GIT_CONFIG_GLOBAL", self.dest.join("gitconfig"))
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("NO_COLOR", "1")
@@ -657,6 +658,7 @@ fn scan_includes_system_detectors() {
         let out = projects
             .lysosome()
             .env("HOME", caches.dest.join("home"))
+            .env("LYSOSOME_SYSTEM_ROOT", caches.dest.join("home"))
             .env("LYSOSOME_TOOL_TIMEOUT_MS", "12000")
             .args(&args)
             .output()

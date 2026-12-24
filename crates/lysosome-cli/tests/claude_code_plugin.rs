@@ -62,6 +62,7 @@ impl Fx {
             .arg(repo_root().join("integrations/claude-code/scripts/lysosome_hook.py"))
             .arg(event)
             .env("HOME", self.p("home"))
+            .env("LYSOSOME_SYSTEM_ROOT", self.p("home"))
             .env("GIT_CONFIG_GLOBAL", self.p("gitconfig"))
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("LYSOSOME_BIN", assert_cmd::cargo::cargo_bin("lysosome"))
