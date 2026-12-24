@@ -5,6 +5,7 @@ mod clean;
 mod completions;
 mod errors;
 mod hint;
+mod history;
 mod mcp;
 mod pick;
 mod plans;
@@ -250,6 +251,10 @@ enum Command {
     #[command(after_help = CLEAN_HELP)]
     Clean(clean::CleanArgs),
 
+    /// Show past cleanups from the action log (read-only)
+    #[command(after_help = history::HISTORY_HELP)]
+    History(history::HistoryArgs),
+
     /// Print a shell completion script (bash, zsh, fish, powershell, elvish)
     #[command(after_help = completions::COMPLETIONS_HELP)]
     Completions(completions::CompletionsArgs),
@@ -361,6 +366,7 @@ fn main() -> ExitCode {
         Some(Command::Scan(args)) => scan::run(args, &cli.global),
         Some(Command::Worktrees(args)) => worktrees::run(args, &cli.global),
         Some(Command::Caches(args)) => caches::run(args, &cli.global),
+        Some(Command::History(args)) => history::run(args, &cli.global),
         Some(Command::Completions(args)) => completions::completions(Cli::command(), args),
         Some(Command::Mcp(args)) => return mcp::serve(args),
         Some(Command::Telemetry(args)) => telemetry::run(args),
@@ -429,6 +435,7 @@ impl Command {
             Command::Worktrees(a) => a.json,
             Command::Caches(a) => a.json,
             Command::Clean(a) => a.json,
+            Command::History(a) => a.json,
             Command::Completions(_) | Command::Mcp(_) | Command::Telemetry(_) => false,
         }
     }

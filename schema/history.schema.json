@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/lysosome-dev/cli/schema/history.schema.json",
+  "title": "lysosome history",
+  "description": "Output of `lysosome history --json`: the latest operations from the action log (newest first, at most --limit) and the same operations grouped by actor and action. Read-only. A missing or empty log gives empty arrays. Consumers must ignore unknown properties.",
+  "type": "object",
+  "required": ["schema_version", "tool_version", "kind", "log_path", "groups", "operations"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "tool_version": { "type": "string", "minLength": 1 },
+    "kind": { "const": "history" },
+    "log_path": { "description": "The action log that was read.", "type": "string" },
+    "groups": {
+      "description": "One entry per (actor, action) among the listed operations, most recently active first.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["actor", "action", "last_ts", "freed", "trashed", "skipped", "failed"],
+        "properties": {
+          "actor": { "description": "Who asked for the cleanup; null when unlabeled.", "type": ["string", "null"] },
+          "action": { "description": "trash, command, worktree_remove, empty_trash, ...", "type": "string" },
+          "last_ts": { "description": "RFC 3339 time of the group's latest operation.", "type": "string" },
+          "freed": { "$ref": "#/$defs/counts" },
+          "trashed": { "$ref": "#/$defs/counts" },
+          "skipped": { "$ref": "#/$defs/counts" },
+          "failed": { "$ref": "#/$defs/counts" }
+        }
+      }
+    },
+    "operations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["ts", "actor", "action", "target", "paths", "outcome", "bytes", "destination", "message"],
+        "properties": {
+          "ts": { "type": "string" },
+          "actor": { "type": ["string", "null"] },
+          "action": { "type": "string" },
+          "target": { "type": "string" },
+          "paths": { "type": "array", "items": { "type": "string" } },
+          "outcome": {
+            "description": "freed: removed and disk is free now. trashed: moved to the Trash. skipped: not touched, see message. failed: tried and failed, see message.",
+            "enum": ["freed", "trashed", "skipped", "failed"]
+          },
+          "bytes": { "description": "Bytes freed or trashed; for skipped and failed, the size at stake.", "type": "integer", "minimum": 0 },
+          "destination": { "type": ["string", "null"] },
+          "message": { "description": "Why it was skipped or failed, or a short summary.", "type": "string" }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "counts": {
+      "type": "object",
+      "required": ["count", "bytes"],
+      "properties": {
+        "count": { "type": "integer", "minimum": 0 },
+        "bytes": { "type": "integer", "minimum": 0 }
+      }
+    }
+  }
+}

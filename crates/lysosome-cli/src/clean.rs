@@ -159,7 +159,7 @@ pub struct JobProgress {
     pub current: Mutex<String>,
 }
 
-fn action_log_path(home: &Path) -> PathBuf {
+pub(crate) fn action_log_path(home: &Path) -> PathBuf {
     clean::default_log_path(
         home,
         std::env::var_os("XDG_STATE_HOME")

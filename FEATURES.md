@@ -46,6 +46,7 @@ Versions: CLI 0.5.1 (MIT, Rust, macOS and Linux). Desktop app 1.0.1 (macOS on Ap
 - shipped: `clean --empty-own-trash` permanently deletes only what lysosome itself put in the Trash.
 - shipped: The home folder, any folder above it, and shallow system paths (fewer than three levels deep, such as `/usr/local`) are always refused.
 - shipped: An action log records each attempt and its outcome. Integrations label their cleanups with `LYSOSOME_ACTOR` (`mcp`, `claude-code`, `claude-code-hook`, `scheduled`, or a custom name).
+- unreleased: `lysosome history` is a read-only view of the action log: recent operations grouped by actor and action with freed, trashed, skipped and failed counts and bytes, then the latest operations with paths and the reason for any skip. `--limit N` and `--json` (`schema/history.schema.json`).
 - shipped: Ctrl-C is safe: the current item finishes and the rest are skipped. A second Ctrl-C stops the running cleanup command. One failed item doesn't stop the rest.
 
 ## Agents and automation
