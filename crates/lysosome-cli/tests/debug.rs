@@ -26,6 +26,7 @@ impl Env {
         let mut cmd = Command::cargo_bin("lysosome").expect("binary");
         cmd.env_clear()
             .env("HOME", self.home())
+            .env("LYSOSOME_SYSTEM_ROOT", self.home())
             .env("GIT_CONFIG_GLOBAL", self.tmp.path().join("gitconfig"))
             .env("PATH", "/usr/bin:/bin")
             .args(args)
@@ -163,6 +164,7 @@ fn version_install_line_for_cargo_installs() {
     let out = Command::new(Path::new(&exe))
         .env_clear()
         .env("HOME", env.home())
+        .env("LYSOSOME_SYSTEM_ROOT", env.home())
         .env("CARGO_HOME", &cargo_home)
         .arg("--version")
         .output()

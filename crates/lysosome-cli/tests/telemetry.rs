@@ -62,6 +62,7 @@ impl Fx {
     fn cmd(&self) -> Command {
         let mut c = Command::cargo_bin("lysosome").unwrap();
         c.env("HOME", self.dest.join("home"))
+            .env("LYSOSOME_SYSTEM_ROOT", self.dest.join("home"))
             .env("GIT_CONFIG_GLOBAL", self.dest.join("gitconfig"))
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("NO_COLOR", "1")

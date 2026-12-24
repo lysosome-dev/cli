@@ -36,6 +36,8 @@ mod android;
 mod apps;
 mod containers;
 mod editors;
+#[cfg(any(target_os = "linux", test))]
+mod linux;
 mod packages;
 pub mod tools;
 #[cfg(target_os = "macos")]
@@ -54,6 +56,9 @@ pub struct SystemEnv {
     pub tool_timeout: Duration,
     /// Timeout for quick liveness probes (is the Docker daemon up?).
     pub probe_timeout: Duration,
+    /// Where system folders such as `var/cache` live; `None` reads none.
+    #[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+    system_root: Option<PathBuf>,
 }
 
 impl SystemEnv {
@@ -67,14 +72,22 @@ impl SystemEnv {
             .get("LYSOSOME_TOOL_TIMEOUT_MS")
             .and_then(|v| v.to_str()?.parse::<u64>().ok())
             .map(Duration::from_millis);
+        // `LYSOSOME_SYSTEM_ROOT` lets tests stand in for `/`.
+        let system_root = vars
+            .get("LYSOSOME_SYSTEM_ROOT")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .unwrap_or_else(|| PathBuf::from("/"));
         SystemEnv {
+            system_root: Some(system_root),
             vars: Arc::new(vars),
             tool_timeout: overridden.unwrap_or(tools::DEFAULT_TOOL_TIMEOUT),
             probe_timeout: overridden.unwrap_or(tools::DEFAULT_PROBE_TIMEOUT),
         }
     }
 
-    /// Only the given variables (tests).
+    /// Only the given variables (tests). No system folders are read unless
+    /// `LYSOSOME_SYSTEM_ROOT` is among them.
     pub fn isolated<K, V>(vars: impl IntoIterator<Item = (K, V)>) -> Self
     where
         K: Into<String>,
@@ -85,10 +98,20 @@ impl SystemEnv {
             .map(|(k, v)| (k.into(), v.into()))
             .collect();
         SystemEnv {
+            system_root: vars
+                .get("LYSOSOME_SYSTEM_ROOT")
+                .map(PathBuf::from)
+                .filter(|p| p.is_absolute()),
             vars: Arc::new(vars),
             tool_timeout: tools::DEFAULT_TOOL_TIMEOUT,
             probe_timeout: tools::DEFAULT_PROBE_TIMEOUT,
         }
+    }
+
+    /// The folder standing for `/` when reading system folders.
+    #[cfg(any(target_os = "linux", test))]
+    pub(crate) fn system_root(&self) -> Option<&Path> {
+        self.system_root.as_deref()
     }
 
     /// Every variable (the base environment of tool children).
@@ -158,6 +181,8 @@ pub fn detectors_with(env: Arc<SystemEnv>) -> Vec<Box<dyn Detector>> {
     let mut table: Vec<(&'static str, Category, ScanFn)> = Vec::new();
     #[cfg(target_os = "macos")]
     table.extend(xcode::TABLE);
+    #[cfg(target_os = "linux")]
+    table.extend(linux::TABLE);
     table.extend(ai::TABLE);
     table.extend(containers::TABLE);
     table.extend(packages::TABLE);
