@@ -11,11 +11,12 @@
 //! status, size, `last_activity`; rows group under `details.project` when
 //! present), so a new detector needs no CLI changes.
 
-use std::sync::Arc;
+use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
 use crate::detector::{ArtifactDetector, Detector, DetectorOutput, ScanContext, WorktreeDetector};
 use crate::error::Error;
+use crate::limit::Stop;
 use crate::model::{Category, Report, Skipped};
 use crate::projects::ProjectScan;
 
@@ -71,31 +72,81 @@ impl ScanRun {
     }
 }
 
+/// Run one detector within its [`Detector::time_limit`] and report it to
+/// `ctx.progress`.
+pub(crate) fn run_one(
+    d: &dyn Detector,
+    ctx: &ScanContext<'_>,
+) -> (Duration, crate::Result<DetectorOutput>) {
+    let started = Instant::now();
+    let out = match d.time_limit() {
+        Some((limit, copy)) => run_limited(limit, copy, ctx),
+        None => d.run(ctx),
+    };
+    let took = started.elapsed();
+    let (n, err) = match &out {
+        Ok(o) => (o.findings.len(), None),
+        Err(e) => (0, Some(e.to_string())),
+    };
+    ctx.progress
+        .detector_finished(d.id(), d.category(), n, err.as_deref(), took);
+    if let Ok(o) = &out {
+        ctx.progress
+            .detector_findings(d.id(), d.category(), &o.findings);
+    }
+    (took, out)
+}
+
+/// Run `d` on a thread of its own; after `limit`, tell it to stop and leave it.
+fn run_limited(
+    limit: Duration,
+    d: Box<dyn Detector>,
+    ctx: &ScanContext<'_>,
+) -> crate::Result<DetectorOutput> {
+    let mut own = ScanContext::new(ctx.roots.clone(), ctx.home.clone());
+    own.dormant_after_days = ctx.dormant_after_days;
+    own.max_depth = ctx.max_depth;
+    own.now = ctx.now;
+    own.github = ctx.github;
+    let stop = Stop::default();
+    let theirs = stop.clone();
+    let (tx, rx) = mpsc::channel();
+    let thread = std::thread::Builder::new()
+        .name(d.id().to_string())
+        .spawn(move || {
+            theirs.enter();
+            let _ = tx.send(d.run(&own));
+        })
+        .map_err(|e| Error::ThreadPool(e.to_string()))?;
+    match rx.recv_timeout(limit) {
+        Ok(out) => out,
+        Err(mpsc::RecvTimeoutError::Timeout) => {
+            stop.stop();
+            // A moment to kill a tool it is waiting for, so none outlives us.
+            // Whatever it still sends may be incomplete.
+            let _ = rx.recv_timeout(STOP_GRACE);
+            Err(Error::DetectorTimeout(limit))
+        }
+        Err(mpsc::RecvTimeoutError::Disconnected) => match thread.join() {
+            Err(panic) => std::panic::resume_unwind(panic),
+            Ok(()) => Err(Error::ThreadPool("detector ended early".into())),
+        },
+    }
+}
+
+/// How long a detector that was told to stop is still waited for.
+const STOP_GRACE: Duration = Duration::from_millis(500);
+
 /// Run `detectors` concurrently (one thread each; detectors parallelize
 /// internally) and merge their output. Findings keep registry order.
-/// A failing detector is recorded in [`ScanRun::runs`], never fatal.
+/// A detector that fails, or takes longer than its [`Detector::time_limit`],
+/// is recorded in [`ScanRun::runs`], never fatal.
 pub fn run(detectors: &[Box<dyn Detector>], ctx: &ScanContext<'_>) -> ScanRun {
     let started = Instant::now();
     let results: Vec<(Duration, crate::Result<DetectorOutput>)> = std::thread::scope(|s| {
         let handles: Vec<_> = detectors
             .iter()
-            .map(|d| {
-                s.spawn(move || {
-                    let t = Instant::now();
-                    let out = d.run(ctx);
-                    let (n, err) = match &out {
-                        Ok(o) => (o.findings.len(), None),
-                        Err(e) => (0, Some(e.to_string())),
-                    };
-                    ctx.progress
-                        .detector_finished(d.id(), d.category(), n, err.as_deref());
-                    if let Ok(o) = &out {
-                        ctx.progress
-                            .detector_findings(d.id(), d.category(), &o.findings);
-                    }
-                    (t.elapsed(), out)
-                })
-            })
+            .map(|d| s.spawn(move || run_one(d.as_ref(), ctx)))
             .collect();
         handles
             .into_iter()
@@ -196,6 +247,47 @@ mod tests {
         assert!(out.runs[1].error.is_some());
         assert!(!out.all_failed());
         assert!(out.projects.is_none());
+    }
+
+    /// Stalls until it is told to stop, then says so.
+    #[derive(Clone)]
+    struct Stalled(mpsc::Sender<()>);
+
+    impl Detector for Stalled {
+        fn id(&self) -> &'static str {
+            "stalled"
+        }
+        fn category(&self) -> Category {
+            Category::Containers
+        }
+        fn scan(&self, _ctx: &ScanContext<'_>) -> crate::Result<Vec<Finding>> {
+            while !crate::limit::stopped() {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let _ = self.0.send(());
+            Fake(self.category(), Some(1)).scan(_ctx)
+        }
+        fn time_limit(&self) -> Option<(Duration, Box<dyn Detector>)> {
+            Some((Duration::from_millis(100), Box::new(self.clone())))
+        }
+    }
+
+    #[test]
+    fn a_stalled_detector_is_given_up_and_the_others_kept() {
+        let ctx = ScanContext::new(vec!["/nonexistent".into()], "/nonexistent".into());
+        let (tx, rx) = mpsc::channel();
+        let dets: Vec<Box<dyn Detector>> = vec![
+            Box::new(Stalled(tx)),
+            Box::new(Fake(Category::Xcode, Some(7))),
+        ];
+        let out = run(&dets, &ctx);
+        assert!(matches!(out.runs[0].error, Some(Error::DetectorTimeout(_))));
+        assert!(out.runs[0].elapsed >= Duration::from_millis(100));
+        assert!(out.runs[1].error.is_none());
+        assert_eq!(out.report.findings.len(), 1, "a late answer is dropped");
+        assert_eq!(out.report.findings[0].category, Category::Xcode);
+        rx.recv_timeout(Duration::from_secs(20))
+            .expect("the stalled detector was told to stop");
     }
 
     #[test]

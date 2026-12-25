@@ -133,8 +133,13 @@
             "minimum": 0
           },
           "error": {
-            "description": "Why the detector failed, or null.",
+            "description": "Why the detector failed or was given up on, or null.",
             "type": ["string", "null"]
+          },
+          "duration_ms": {
+            "description": "Milliseconds this detector ran.",
+            "type": "integer",
+            "minimum": 0
           }
         }
       }

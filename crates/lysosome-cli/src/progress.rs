@@ -122,9 +122,10 @@ impl Progress for Reporter {
         category: Category,
         findings: usize,
         error: Option<&str>,
+        took: Duration,
     ) {
         if let Reporter::Json(j) = self {
-            j.detector_finished(id, category, findings, error);
+            j.detector_finished(id, category, findings, error, took);
         }
     }
 
@@ -327,6 +328,7 @@ impl JsonProgress {
         category: Category,
         findings: usize,
         error: Option<&str>,
+        took: Duration,
     ) {
         self.emit(
             "detector",
@@ -335,6 +337,7 @@ impl JsonProgress {
                 "category": category,
                 "findings": findings,
                 "error": error,
+                "duration_ms": took.as_millis() as u64,
             }),
         );
     }

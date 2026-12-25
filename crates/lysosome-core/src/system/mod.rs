@@ -27,7 +27,8 @@ use rayon::prelude::*;
 use serde_json::{Map, Value};
 
 use crate::detector::{Detector, ScanContext};
-use crate::error::Result;
+use crate::error::{Error, Result};
+use crate::limit;
 use crate::model::{Category, Cleanup, Finding, Status, Tier};
 use crate::size::Sizer;
 
@@ -45,6 +46,11 @@ mod xcode;
 
 pub use tools::Tools;
 
+/// How long one system detector may take. Tool calls have their own, shorter
+/// timeouts; this one bounds everything else, such as walking a huge cache on
+/// a slow or overloaded disk.
+pub const DEFAULT_DETECTOR_TIMEOUT: Duration = Duration::from_secs(120);
+
 /// Environment the system detectors read: variables such as `HF_HOME` or
 /// `ANDROID_HOME`, and the `PATH` used to find tools. Tests build an isolated
 /// one instead of inheriting the process environment.
@@ -56,6 +62,8 @@ pub struct SystemEnv {
     pub tool_timeout: Duration,
     /// Timeout for quick liveness probes (is the Docker daemon up?).
     pub probe_timeout: Duration,
+    /// How long one detector may take before it is given up on.
+    pub detector_timeout: Duration,
     /// Where system folders such as `var/cache` live; `None` reads none.
     #[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
     system_root: Option<PathBuf>,
@@ -63,15 +71,20 @@ pub struct SystemEnv {
 
 impl SystemEnv {
     /// Snapshot of the current process environment. `LYSOSOME_TOOL_TIMEOUT_MS`
-    /// overrides both the tool and the probe timeouts.
+    /// overrides both the tool and the probe timeouts,
+    /// `LYSOSOME_DETECTOR_TIMEOUT_MS` the detector timeout.
     pub fn from_process() -> Self {
         let vars: HashMap<String, OsString> = std::env::vars_os()
             .filter_map(|(k, v)| Some((k.into_string().ok()?, v)))
             .collect();
-        let overridden = vars
-            .get("LYSOSOME_TOOL_TIMEOUT_MS")
-            .and_then(|v| v.to_str()?.parse::<u64>().ok())
-            .map(Duration::from_millis);
+        let millis = |key: &str| {
+            vars.get(key)
+                .and_then(|v| v.to_str()?.parse::<u64>().ok())
+                .map(Duration::from_millis)
+        };
+        let overridden = millis("LYSOSOME_TOOL_TIMEOUT_MS");
+        let detector_timeout =
+            millis("LYSOSOME_DETECTOR_TIMEOUT_MS").unwrap_or(DEFAULT_DETECTOR_TIMEOUT);
         // `LYSOSOME_SYSTEM_ROOT` lets tests stand in for `/`.
         let system_root = vars
             .get("LYSOSOME_SYSTEM_ROOT")
@@ -83,6 +96,7 @@ impl SystemEnv {
             vars: Arc::new(vars),
             tool_timeout: overridden.unwrap_or(tools::DEFAULT_TOOL_TIMEOUT),
             probe_timeout: overridden.unwrap_or(tools::DEFAULT_PROBE_TIMEOUT),
+            detector_timeout,
         }
     }
 
@@ -105,6 +119,7 @@ impl SystemEnv {
             vars: Arc::new(vars),
             tool_timeout: tools::DEFAULT_TOOL_TIMEOUT,
             probe_timeout: tools::DEFAULT_PROBE_TIMEOUT,
+            detector_timeout: DEFAULT_DETECTOR_TIMEOUT,
         }
     }
 
@@ -150,6 +165,7 @@ impl SystemEnv {
 type ScanFn = fn(&SystemEnv, &ScanContext<'_>) -> Vec<Finding>;
 
 /// A system detector: an id, a category and a scan function.
+#[derive(Clone)]
 struct SystemDetector {
     id: &'static str,
     category: Category,
@@ -168,6 +184,10 @@ impl Detector for SystemDetector {
 
     fn scan(&self, ctx: &ScanContext<'_>) -> Result<Vec<Finding>> {
         Ok((self.scan)(&self.env, ctx))
+    }
+
+    fn time_limit(&self) -> Option<(Duration, Box<dyn Detector>)> {
+        Some((self.env.detector_timeout, Box::new(self.clone())))
     }
 }
 
@@ -209,42 +229,24 @@ pub struct RunOutput {
     pub findings: Vec<Finding>,
     /// Wall time of each detector, in detector order.
     pub timings: Vec<(&'static str, Duration)>,
+    /// Detectors that failed or were given up on; their findings are missing.
+    pub errors: Vec<(&'static str, Error)>,
 }
 
 /// Run `detectors` concurrently (one thread each: many block on tool
-/// subprocesses; sizing inside them is parallel on rayon). A detector that
-/// returns an error contributes nothing.
+/// subprocesses). A detector that returns an error or runs out of time
+/// contributes nothing but an entry in [`RunOutput::errors`].
 pub fn run(detectors: &[Box<dyn Detector>], ctx: &ScanContext<'_>) -> RunOutput {
-    let results: Vec<(&'static str, Duration, Vec<Finding>)> = std::thread::scope(|s| {
-        let handles: Vec<_> = detectors
-            .iter()
-            .map(|d| {
-                s.spawn(move || {
-                    let start = std::time::Instant::now();
-                    let f = match d.scan(ctx) {
-                        Ok(f) => {
-                            ctx.progress
-                                .detector_finished(d.id(), d.category(), f.len(), None);
-                            ctx.progress.detector_findings(d.id(), d.category(), &f);
-                            f
-                        }
-                        Err(e) => {
-                            let e = e.to_string();
-                            ctx.progress
-                                .detector_finished(d.id(), d.category(), 0, Some(&e));
-                            Vec::new()
-                        }
-                    };
-                    (d.id(), start.elapsed(), f)
-                })
-            })
-            .collect();
-        handles.into_iter().filter_map(|h| h.join().ok()).collect()
-    });
-    let mut out = RunOutput::default();
-    for (id, t, f) in results {
-        out.timings.push((id, t));
-        out.findings.extend(f);
+    let run = crate::detectors::run(detectors, ctx);
+    let mut out = RunOutput {
+        findings: run.report.findings,
+        ..RunOutput::default()
+    };
+    for r in run.runs {
+        out.timings.push((r.id, r.elapsed));
+        if let Some(e) = r.error {
+            out.errors.push((r.id, e));
+        }
     }
     out.findings.sort_by(|a, b| {
         b.size_bytes
@@ -339,25 +341,27 @@ impl Item {
 /// Measure (in parallel) and convert items. Items whose path doesn't exist or
 /// that measure 0 bytes are dropped (unless `keep_empty`).
 pub(crate) fn finish(items: Vec<Item>) -> Vec<Finding> {
-    items
-        .into_par_iter()
-        .filter_map(|mut item| {
-            if item.size.is_none() {
-                // Timestamps first: sizing lists folders, which can bump atimes.
-                if item.last_activity.is_none() {
-                    item.last_activity = last_used(&item.path);
-                }
-                let (bytes, unreadable) = measure(&item.path)?;
-                if unreadable > 0 {
-                    item.details
-                        .insert("unreadable_entries".into(), unreadable.into());
-                }
-                item.size = Some(bytes);
-            }
-            let size = item.size.unwrap_or(0);
-            (size > 0 || item.keep_empty).then(|| to_finding(item, size))
-        })
-        .collect()
+    if items.iter().all(|i| i.size.is_some()) {
+        return items.into_iter().filter_map(finish_one).collect();
+    }
+    limit::walk(|| items.into_par_iter().filter_map(finish_one).collect())
+}
+
+fn finish_one(mut item: Item) -> Option<Finding> {
+    if item.size.is_none() {
+        // Timestamps first: sizing lists folders, which can bump atimes.
+        if item.last_activity.is_none() {
+            item.last_activity = last_used(&item.path);
+        }
+        let (bytes, unreadable) = measure(&item.path)?;
+        if unreadable > 0 {
+            item.details
+                .insert("unreadable_entries".into(), unreadable.into());
+        }
+        item.size = Some(bytes);
+    }
+    let size = item.size.unwrap_or(0);
+    (size > 0 || item.keep_empty).then(|| to_finding(item, size))
 }
 
 fn to_finding(item: Item, size: u64) -> Finding {
@@ -634,6 +638,37 @@ mod tests {
         let b = f.iter().find(|x| x.kind == "y").unwrap();
         assert_eq!(b.status, Status::Review);
         assert!(b.cleanup.is_none());
+    }
+
+    /// Regression test: `docker`, with every size already known, reported only
+    /// once another detector's walk had let go of rayon's shared threads.
+    #[test]
+    fn findings_do_not_wait_for_the_shared_pool() {
+        use std::sync::mpsc;
+        let t = tempfile::tempdir().unwrap();
+        testutil::write(&t.path().join("a/f"), 5000);
+        let item = || {
+            let dir = t.path().join("a");
+            Item::new("x", Category::Editors, dir, "a", Tier::Regenerable)
+        };
+        let (known, unknown) = (vec![item().size(5)], vec![item()]);
+
+        // Keep every shared worker busy until `release` is dropped.
+        let (release, busy) = mpsc::channel::<()>();
+        let busy = Arc::new(std::sync::Mutex::new(busy));
+        for _ in 0..rayon::current_num_threads() {
+            let busy = busy.clone();
+            rayon::spawn(move || {
+                let _ = busy.lock().unwrap().recv();
+            });
+        }
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send((finish(known).len(), finish(unknown).len()));
+        });
+        let got = rx.recv_timeout(Duration::from_secs(20));
+        drop(release);
+        assert_eq!(got, Ok((1, 1)));
     }
 
     #[test]

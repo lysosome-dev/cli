@@ -30,6 +30,11 @@ pub enum Error {
     #[error("could not start worker threads: {0}")]
     ThreadPool(String),
 
+    /// A detector was given up on after its time limit
+    /// ([`Detector::time_limit`](crate::detector::Detector::time_limit)).
+    #[error("gave up after {}s; its items are left out", .0.as_secs_f64())]
+    DetectorTimeout(std::time::Duration),
+
     /// An error from a computation several detectors share (e.g. the project walk).
     #[error("{0}")]
     Shared(Arc<Error>),
@@ -57,6 +62,9 @@ impl Error {
             Error::ThreadPool(_) => {
                 "the system is out of threads or memory; close some programs and try again"
             }
+            Error::DetectorTimeout(_) => {
+                "try again when the machine is less busy, or allow more time with LYSOSOME_DETECTOR_TIMEOUT_MS"
+            }
             Error::Shared(inner) => inner.hint(),
             Error::Io { .. } => "check that the path exists and that you can read it",
         }
@@ -69,6 +77,7 @@ impl Error {
             Error::NoValidRoots(_) => "no_valid_roots",
             Error::NoHomeDir => "no_home_dir",
             Error::ThreadPool(_) => "thread_pool",
+            Error::DetectorTimeout(_) => "detector_timeout",
             Error::Shared(inner) => inner.code(),
             Error::Io { .. } => "io",
         }

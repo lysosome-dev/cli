@@ -5,7 +5,7 @@
 
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use crate::error::{Error, Result};
 use crate::model::{Category, Finding, Skipped, StaleMetadata};
@@ -95,6 +95,14 @@ pub trait Detector: Send + Sync {
             findings: self.scan(ctx)?,
             ..DetectorOutput::default()
         })
+    }
+    /// For a detector the runners may give up on: how long it may take, and a
+    /// copy of it to run on a thread that can be left behind. That copy gets
+    /// the context's roots, home and options, but neither its progress hooks
+    /// nor its shared project walk. `None` (the default) waits for as long as
+    /// it takes.
+    fn time_limit(&self) -> Option<(Duration, Box<dyn Detector>)> {
+        None
     }
 }
 

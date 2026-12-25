@@ -32,6 +32,7 @@ Versions: CLI 0.5.1 (MIT, Rust, macOS and Linux). Desktop app 1.0.1 (macOS on Ap
 - shipped: `lysosome caches` lists only the machine-wide items, filtered with `--category`.
 - shipped: `scan --share` makes a totals card with no paths and copies it to the clipboard. Nothing is uploaded.
 - unreleased: `--debug` (on `scan`, `worktrees` and `clean`) writes a session log next to the action log and prints its path: detectors run, items kept and why, and the commands invoked. The home folder is shown as `~` and file contents are never logged. Without the flag nothing is written.
+- unreleased: A machine-wide detector that stalls is given up on after 2 minutes (`LYSOSOME_DETECTOR_TIMEOUT_MS`) with a warning, and the plan still lists what the others found. `--profile` and `--progress json` show how long each detector took.
 - unreleased: `lysosome --version` adds an `installed via:` line (Homebrew, cargo or release binary) when it can tell.
 
 ## Clean

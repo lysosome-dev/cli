@@ -139,7 +139,7 @@ fn share_output(report: &Report) -> String {
     text
 }
 
-fn render_profile(run: &ScanRun, p: &Painter) -> String {
+pub fn render_profile(run: &ScanRun, p: &Painter) -> String {
     let mut out = String::new();
     let secs = |d: std::time::Duration| p.bold(format!("{:.2}s", d.as_secs_f64()));
     let mut line = Vec::new();
