@@ -67,7 +67,7 @@ use crate::error::{Error, Result};
 use crate::git::Git;
 use crate::model::{Category, Cleanup, Finding, Skipped, Status, Tier};
 use crate::progress::{NoProgress, Phase, Progress};
-use crate::size::{attribute_links, Links, Sizer, Split};
+use crate::size::{attribute_links, linked_elsewhere, Links, Sizer, Split};
 use crate::walk::{self, Descend, EntryKind, WalkOptions};
 use crate::worktree::analyze::{activity_secs, git_stamp_secs, idle};
 use crate::worktree::{self, discover, PhaseTiming, ScanOptions, WorktreeScan};
@@ -182,6 +182,11 @@ pub struct ProjectScan {
     /// Projects holding artifacts: main repos plus *active* worktrees (dormant
     /// worktrees report their artifacts in their own finding). Sorted by path.
     pub projects: Vec<Project>,
+    /// Set when [`ScanOptions::only_paths`] left folders out and a chosen
+    /// artifact folder shares hard links with files outside the chosen ones.
+    /// A full scan credits shared files to the first folder that holds them,
+    /// so only it can tell the sizes.
+    pub sizes_need_full_scan: bool,
     pub stats: ProjectStats,
 }
 
@@ -222,7 +227,7 @@ pub fn scan(opts: &ScanOptions, progress: &dyn Progress) -> Result<ProjectScan> 
     let mut timings = Vec::new();
 
     progress.start(Phase::Walk, None);
-    let (found, mains, repo_roots, wt_candidates, candidates) =
+    let (found, mains, repo_roots, mut wt_candidates, candidates) =
         worktree::timed(&mut timings, Phase::Walk, || {
             let found = discover::discover(&walk_roots, opts.max_depth, progress);
             let mut mains = found.mains;
@@ -251,7 +256,14 @@ pub fn scan(opts: &ScanOptions, progress: &dyn Progress) -> Result<ProjectScan> 
     let mut repo_roots = repo_roots;
     repo_roots.extend(wt_candidates.iter().map(|c| c.path.clone()));
     let n_candidates = candidates.len() as u64;
-    let by_repo = attribute(candidates, &mains, &repo_roots);
+    let mut by_repo = attribute(candidates, &mains, &repo_roots);
+    // Only now, with every repository boundary known, narrow to what was
+    // asked for. A chosen folder's repository keeps all its candidates:
+    // which of them count depends on the others (see `outermost`).
+    if let Some(only) = &opts.only_paths {
+        by_repo.retain(|_, cands| cands.iter().any(|c| only.contains(c)));
+        opts.retain_chosen(&mut wt_candidates);
+    }
 
     // Safety rule 2: every main repo's timestamps before any git process runs.
     let stamps: BTreeMap<PathBuf, f64> = by_repo
@@ -273,12 +285,11 @@ pub fn scan(opts: &ScanOptions, progress: &dyn Progress) -> Result<ProjectScan> 
         pre: Some(wt_pre),
     };
     let reporter = Reporter::default();
-    let (wt_scan, (mut projects, size_errors, art_elapsed)) = std::thread::scope(|s| {
+    let (wt_scan, (analyzed, art_elapsed)) = std::thread::scope(|s| {
         let art_job = s.spawn(|| {
             let t = Instant::now();
-            let (projects, errors) =
-                analyze_repos(&git, &by_repo, &stamps, &repo_roots, opts, &reporter);
-            (projects, errors, t.elapsed())
+            let analyzed = analyze_repos(&git, &by_repo, &stamps, &repo_roots, opts, &reporter);
+            (analyzed, t.elapsed())
         });
         let wt_scan = worktree::analyze_found(&git, opts, wt_found, timings, started, progress);
         // The worktree pipeline owned the progress display until now; hand it
@@ -291,6 +302,11 @@ pub fn scan(opts: &ScanOptions, progress: &dyn Progress) -> Result<ProjectScan> 
         progress.finish(Phase::Artifacts);
         (wt_scan, art)
     });
+    let AnalyzedRepos {
+        mut projects,
+        size_errors,
+        linked_elsewhere,
+    } = analyzed;
 
     // A repo nested inside a worktree (e.g. a vendored clone) is covered by the
     // worktree: a dormant worktree's size includes it, and an active
@@ -337,6 +353,7 @@ pub fn scan(opts: &ScanOptions, progress: &dyn Progress) -> Result<ProjectScan> 
     Ok(ProjectScan {
         worktrees: wt_scan,
         projects,
+        sizes_need_full_scan: opts.only_paths.is_some() && linked_elsewhere,
         stats,
     })
 }
@@ -606,8 +623,16 @@ fn newest_inside(dir: &Path, own: &OwnMtimes) -> f64 {
     newest
 }
 
+/// Output of [`analyze_repos`].
+struct AnalyzedRepos {
+    /// Projects with at least one (chosen) artifact.
+    projects: Vec<Project>,
+    size_errors: u64,
+    /// See [`ProjectScan::sizes_need_full_scan`].
+    linked_elsewhere: bool,
+}
+
 /// Ignore-check, date and size the candidates of every main repo.
-/// Returns projects with at least one artifact, and the size error count.
 fn analyze_repos(
     git: &Git,
     by_repo: &BTreeMap<PathBuf, Vec<PathBuf>>,
@@ -615,7 +640,7 @@ fn analyze_repos(
     repo_roots: &BTreeSet<PathBuf>,
     opts: &ScanOptions,
     reporter: &Reporter<'_>,
-) -> (Vec<Project>, u64) {
+) -> AnalyzedRepos {
     let threshold = i64::try_from(opts.dormant_after_days).unwrap_or(i64::MAX);
     let now_secs = opts
         .now
@@ -664,6 +689,7 @@ fn analyze_repos(
                     let paths = outermost(ignored)
                         .into_iter()
                         .filter(|p| !contains_repo(repo_roots, p))
+                        .filter(|p| opts.only_paths.as_ref().is_none_or(|o| o.contains(p)))
                         .collect::<Vec<_>>();
                     if paths.is_empty() {
                         return None;
@@ -702,6 +728,7 @@ fn analyze_repos(
         .map(|p| measured.remove(p).unwrap_or_else(Measured::failed))
         .collect();
     let linked = attribute_links(measured.iter().map(|m| &m.links));
+    let elsewhere = linked_elsewhere(measured.iter().map(|m| &m.links));
     let lost: u64 = measured.iter().map(|m| m.errors).sum();
     let mut sizes = measured
         .iter()
@@ -737,7 +764,11 @@ fn analyze_repos(
             }
         })
         .collect();
-    (projects, lost)
+    AnalyzedRepos {
+        projects,
+        size_errors: lost,
+        linked_elsewhere: elsewhere,
+    }
 }
 
 /// One artifact folder measured on its own (see [`Sizer::collecting`]).

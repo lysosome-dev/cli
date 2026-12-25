@@ -72,9 +72,32 @@ pub struct ScanOptions {
     /// long it has been idle. [`ScanOptions::new`] reads the current user's
     /// (see [`LiveSessions::default_dirs_from_env`]).
     pub live_sessions: LiveSessions,
+    /// Analyze and measure only these worktrees and artifact folders
+    /// (canonical paths), plus the worktrees inside or around them. The walk
+    /// still covers all the roots. Every finding reported is the one a full
+    /// scan reports, unless [`crate::projects::ProjectScan::sizes_need_full_scan`]
+    /// says otherwise; findings for anything else are missing. `None`: everything.
+    pub only_paths: Option<Vec<PathBuf>>,
 }
 
 impl ScanOptions {
+    /// Drop the worktrees [`ScanOptions::only_paths`] doesn't need. A
+    /// worktree's verdict depends on every worktree inside it, so one that
+    /// holds a chosen path keeps all of those too.
+    pub(crate) fn retain_chosen(&self, candidates: &mut Vec<discover::Candidate>) {
+        let Some(only) = &self.only_paths else {
+            return;
+        };
+        let mut tops = only.clone();
+        tops.extend(
+            candidates
+                .iter()
+                .filter(|c| only.iter().any(|o| o.starts_with(&c.path)))
+                .map(|c| c.path.clone()),
+        );
+        candidates.retain(|c| tops.iter().any(|t| c.path.starts_with(t)));
+    }
+
     pub fn new(roots: Vec<PathBuf>) -> Self {
         ScanOptions {
             roots,
@@ -85,6 +108,7 @@ impl ScanOptions {
             git_concurrency: None,
             github: false,
             live_sessions: LiveSessions::load(&LiveSessions::default_dirs_from_env()),
+            only_paths: None,
         }
     }
 }
@@ -334,9 +358,10 @@ pub fn scan(opts: &ScanOptions, progress: &dyn Progress) -> Result<WorktreeScan>
 
     // 1. walk
     progress.start(Phase::Walk, None);
-    let found = timed(&mut timings, Phase::Walk, || {
+    let mut found = timed(&mut timings, Phase::Walk, || {
         discover::discover(&walk_roots, opts.max_depth, progress)
     });
+    opts.retain_chosen(&mut found.candidates);
     progress.finish(Phase::Walk);
     Ok(analyze_found(
         &git,
