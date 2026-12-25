@@ -3,9 +3,10 @@
 //!
 //! A thread can't be killed, so a detector that hits its limit is told to stop
 //! instead: tool calls and folder walks check [`stopped`] and return early.
-//! One blocked inside a system call (a dead network mount, say) can't check;
-//! its thread is left behind, and holds up nobody because its walk has its own
-//! threads (see [`walk`]).
+//! One blocked inside a system call can't check (a dead network mount, or macOS
+//! holding `open` on another app's folder in `~/Library/Containers`). Its
+//! threads are left behind, and hold up nobody because its walk doesn't share
+//! them (see [`walk`]).
 
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -40,9 +41,6 @@ pub(crate) fn stopped() -> bool {
     })
 }
 
-/// Threads for one detector's walk.
-const WALK_THREADS: usize = 8;
-
 /// Run `f`, whose rayon work measures folders, on threads of its own. On
 /// rayon's shared pool a new job starts only once a worker runs out of work,
 /// so one big walk would hold back every detector that finishes after it
@@ -51,7 +49,7 @@ pub(crate) fn walk<R: Send>(f: impl FnOnce() -> R + Send) -> R {
     let stop = CURRENT.with(|c| c.borrow().clone());
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
     let pool = rayon::ThreadPoolBuilder::new()
-        .num_threads(threads.min(WALK_THREADS))
+        .num_threads(threads)
         .thread_name(|i| format!("walk-{i}"))
         .start_handler(move |_| {
             if let Some(s) = &stop {

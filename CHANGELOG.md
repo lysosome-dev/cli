@@ -23,9 +23,9 @@ All notable changes to this project are documented here. The format follows
 ### Fixed
 
 - **One slow detector no longer holds up the whole scan or plan.** Detectors
-  shared one set of threads for measuring folders, so while one walked a big
-  cache on a busy disk, others that were already done (Docker, for one)
-  waited to report. Each now measures on its own threads. A cache, AI model,
+  shared one set of threads for measuring folders, so while one was stuck
+  (macOS can hold a read of another app's `~/Library/Containers` folder for
+  minutes), others that were already done, such as Docker, waited to report. Each now measures on its own threads. A cache, AI model,
   Docker, Xcode, Android, editor or app detector that takes longer than 2
   minutes is given up on with a warning, and the rest is listed as usual;
   `LYSOSOME_DETECTOR_TIMEOUT_MS` changes the limit.
