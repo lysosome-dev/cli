@@ -36,36 +36,17 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo clippy --workspace --all-targets -- -D warnings
 
-  # nextest runs every test binary's tests side by side; `cargo test` runs the
-  # binaries one after another. macOS runners are the slow ones, so their tests
-  # are split over two. No debuginfo: less to build, link and cache, and panics
-  # still name their file and line.
-  test-ubuntu:
-    name: test (ubuntu-latest)
-    runs-on: ubuntu-latest
+  test:
+    name: test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
     env:
-      CARGO_PROFILE_DEV_DEBUG: 0
-    steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: nextest
-      - run: cargo nextest run --workspace --all-targets
-      # nextest doesn't run doctests; this compiles the lysosome-core README
-      # example that docs.rs shows on the crate's front page.
-      - run: cargo test --workspace --doc
-
-  test-macos:
-    name: macOS tests (${{ matrix.shard }}/2)
-    runs-on: macos-latest
-    env:
+      # No debuginfo: less to build, link and cache. Panics still name their
+      # file and line.
       CARGO_PROFILE_DEV_DEBUG: 0
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        os: [macos-latest, ubuntu-latest]
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -73,20 +54,13 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: nextest
-      - run: cargo nextest run --workspace --all-targets --partition slice:${{ matrix.shard }}/2
-      - if: matrix.shard == 1
-        run: cargo test --workspace --doc
-
-  # The required check: passes only when every macOS shard did.
-  test-macos-result:
-    name: test (macos-latest)
-    if: always()
-    needs: test-macos
-    runs-on: ubuntu-latest
-    steps:
-      - run: |
-          echo "macOS shards: ${{ needs.test-macos.result }}"
-          [ "${{ needs.test-macos.result }}" = success ]
+      # nextest runs every test binary's tests side by side; `cargo test` runs
+      # the binaries one after another. Don't split macOS over more jobs: it
+      # often queues for a runner, and two jobs wait longer than one saves.
+      - run: cargo nextest run --workspace --all-targets
+      # nextest doesn't run doctests; this compiles the lysosome-core README
+      # example that docs.rs shows on the crate's front page.
+      - run: cargo test --workspace --doc
 
   deny:
     name: cargo-deny
