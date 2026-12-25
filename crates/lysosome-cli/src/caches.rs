@@ -83,8 +83,11 @@ pub fn run(args: &CachesArgs, global: &GlobalArgs) -> Result<String> {
     }
     let elapsed = start.elapsed();
 
+    let warn = Painter::new(ui::color_enabled(global.no_color, ui::stderr_is_tty()));
+    for (id, e) in &out.errors {
+        Reporter::warn(spinner.as_ref(), &warn, &format!("{id} scan failed: {e:#}"));
+    }
     if global.profile {
-        let warn = Painter::new(ui::color_enabled(global.no_color, ui::stderr_is_tty()));
         eprint!("{}", render_profile(&out, elapsed, &warn));
     }
 

@@ -27,6 +27,8 @@ use std::process::{Command, Stdio};
 use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
+use crate::limit::stopped;
+
 /// Default per-call timeout for "where is your cache?" questions.
 pub const DEFAULT_TOOL_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -132,6 +134,9 @@ impl Tools {
         I: IntoIterator<Item = S>,
         S: AsRef<OsStr>,
     {
+        if stopped() {
+            return None;
+        }
         let exe = self.which(program)?;
         if is_downloading_shim(&exe) {
             return None;
@@ -191,7 +196,7 @@ impl Tools {
         let status = loop {
             match child.try_wait() {
                 Ok(Some(s)) => break Some(s),
-                Ok(None) if Instant::now() < deadline => {
+                Ok(None) if Instant::now() < deadline && !stopped() => {
                     std::thread::sleep(pause);
                     pause = (pause * 2).min(Duration::from_millis(50));
                 }

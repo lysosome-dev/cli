@@ -17,9 +17,18 @@ All notable changes to this project are documented here. The format follows
   paths, names, sizes or tool arguments. Batches go through your system
   `curl` in the background (3 s timeout). `lysosome mcp --offline`,
   `LYSOSOME_TELEMETRY=0` and `DO_NOT_TRACK=1` always win.
+- **How long each detector took.** `clean` now honors `--profile`, and
+  `detector` events of `--progress json` carry `duration_ms`.
 
 ### Fixed
 
+- **One slow detector no longer holds up the whole scan or plan.** Detectors
+  shared one set of threads for measuring folders, so while one was stuck
+  (macOS can hold a read of another app's `~/Library/Containers` folder for
+  minutes), others that were already done, such as Docker, waited to report. Each now measures on its own threads. A cache, AI model,
+  Docker, Xcode, Android, editor or app detector that takes longer than 2
+  minutes is given up on with a warning, and the rest is listed as usual;
+  `LYSOSOME_DETECTOR_TIMEOUT_MS` changes the limit.
 - `clean` no longer says it "ran" a cache's tool when the tool was missing
   from PATH and the cache folder went to the Trash instead: the row now says
   `trashed` (or `deleted` with `--permanent`) and gives the reason underneath.
