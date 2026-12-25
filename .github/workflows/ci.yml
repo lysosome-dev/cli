@@ -47,8 +47,13 @@ jobs:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - run: cargo test --workspace --all-targets
-      # --all-targets skips doctests; this compiles the lysosome-core README
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: nextest
+      # nextest runs every test binary's tests side by side; `cargo test` runs
+      # the binaries one after another, which was most of the macOS time.
+      - run: cargo nextest run --workspace --all-targets
+      # nextest doesn't run doctests; this compiles the lysosome-core README
       # example that docs.rs shows on the crate's front page.
       - run: cargo test --workspace --doc
 
