@@ -291,50 +291,51 @@ impl Group {
 /// folder, `cleanup.paths` all of them. Groups smaller than `min_bytes` are
 /// dropped; groups written in the last day are `ACTIVE` with no cleanup.
 fn finish_groups(groups: Vec<Group>, now: SystemTime, min_bytes: u64) -> Vec<Finding> {
-    groups
-        .into_par_iter()
-        .filter_map(|g| {
-            // Timestamps first: sizing lists folders, which can bump atimes.
-            let last = g.folders.iter().filter_map(|f| newest_write(f)).max();
-            let mut size = 0u64;
-            let mut unreadable = 0u64;
-            for f in &g.folders {
-                let (b, u) = measure(f)?;
-                size += b;
-                unreadable += u;
-            }
-            if size < min_bytes.max(1) {
-                return None;
-            }
-            let mut folders = g.folders.into_iter();
-            let first = folders.next()?;
-            let mut item = Item::new(g.kind, CAT, first, g.name, Tier::Regenerable)
-                .reason(REASON)
-                .size(size)
-                .last_activity(last)
-                .detail("location", g.location.to_string_lossy().into_owned());
-            item.extra_trash = folders.collect();
-            let mut all = vec![item.path.to_string_lossy().into_owned()];
-            all.extend(
-                item.extra_trash
-                    .iter()
-                    .map(|p| p.to_string_lossy().into_owned()),
-            );
-            item.details.insert("cache_folders".into(), all.into());
-            if unreadable > 0 {
-                item.details
-                    .insert("unreadable_entries".into(), unreadable.into());
-            }
-            item.details.extend(g.details);
-            let mut f = super::to_finding(item, size);
-            if last.is_some_and(|t| now.duration_since(t).map_or(true, |d| d < RECENT)) {
-                f.status = Status::Active;
-                f.reason = String::new();
-                f.cleanup = None;
-            }
-            Some(f)
-        })
-        .collect()
+    if groups.is_empty() {
+        return Vec::new();
+    }
+    let finish_one = |g: Group| {
+        // Timestamps first: sizing lists folders, which can bump atimes.
+        let last = g.folders.iter().filter_map(|f| newest_write(f)).max();
+        let mut size = 0u64;
+        let mut unreadable = 0u64;
+        for f in &g.folders {
+            let (b, u) = measure(f)?;
+            size += b;
+            unreadable += u;
+        }
+        if size < min_bytes.max(1) {
+            return None;
+        }
+        let mut folders = g.folders.into_iter();
+        let first = folders.next()?;
+        let mut item = Item::new(g.kind, CAT, first, g.name, Tier::Regenerable)
+            .reason(REASON)
+            .size(size)
+            .last_activity(last)
+            .detail("location", g.location.to_string_lossy().into_owned());
+        item.extra_trash = folders.collect();
+        let mut all = vec![item.path.to_string_lossy().into_owned()];
+        all.extend(
+            item.extra_trash
+                .iter()
+                .map(|p| p.to_string_lossy().into_owned()),
+        );
+        item.details.insert("cache_folders".into(), all.into());
+        if unreadable > 0 {
+            item.details
+                .insert("unreadable_entries".into(), unreadable.into());
+        }
+        item.details.extend(g.details);
+        let mut f = super::to_finding(item, size);
+        if last.is_some_and(|t| now.duration_since(t).map_or(true, |d| d < RECENT)) {
+            f.status = Status::Active;
+            f.reason = String::new();
+            f.cleanup = None;
+        }
+        Some(f)
+    };
+    crate::limit::walk(|| groups.into_par_iter().filter_map(finish_one).collect())
 }
 
 /// Newest mtime of `dir` and everything below it to [`RECENT_DEPTH`] levels.

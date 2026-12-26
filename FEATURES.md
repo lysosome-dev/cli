@@ -7,7 +7,7 @@ Each line is tagged:
 - `unreleased` means it is on main but not yet released.
 - `partial` means it works, with the limits that line states.
 
-Versions: CLI 0.5.1 (MIT, Rust, macOS and Linux). Desktop app 1.0.1 (macOS on Apple Silicon and Intel; Linux x86_64 as .deb and AppImage). Site: [lysosome.dev](https://lysosome.dev).
+Versions: CLI 0.6.0 (MIT, Rust, macOS and Linux). Desktop app 1.0.1 (macOS on Apple Silicon and Intel; Linux x86_64 as .deb and AppImage). Site: [lysosome.dev](https://lysosome.dev).
 
 ## Find
 
@@ -15,7 +15,7 @@ Versions: CLI 0.5.1 (MIT, Rust, macOS and Linux). Desktop app 1.0.1 (macOS on Ap
 - shipped: `lysosome worktrees` labels each worktree REMOVABLE, REVIEW (with the reason), ORPHAN or ACTIVE, and lists stale worktree records whose folder is gone.
 - shipped: A clean, unlocked worktree whose work is merged, squash-merged (confirmed through `gh`: a merged PR into the default branch whose head is the worktree's HEAD), or pushed with no open PR counts as done once it has been idle a day, whatever `--days` says.
 - shipped: A worktree or project that a live Claude Code session uses is ACTIVE and is never cleaned.
-- unreleased: A running `claude` process also keeps its folder ACTIVE, even without a session record.
+- shipped: A running `claude` process also keeps its folder ACTIVE, even without a session record.
 - shipped: Multi-repo workspace worktrees, which hold one worktree per sub-repo, are removable only when every sub-repo worktree is. Those are removed through their own repos first, and a session at the workspace root protects all of them.
 - shipped: Build output is listed only when `git check-ignore` confirms it is ignored. Kinds: `node_modules`, `.venv`, `venv`, `target`, `.next`, `.nuxt`, `.svelte-kit`, `.turbo`, `dist`, `build`, `.gradle`, `Pods`, `.dart_tool`, `.build`, `coverage`, `.parcel-cache`, `.expo`, `DerivedData`.
 - shipped: Idleness is measured per project, from the last commit and the index, HEAD and reflog times. `--days` sets the threshold, default 30. Machine-wide items show their own last-used time.
@@ -23,7 +23,7 @@ Versions: CLI 0.5.1 (MIT, Rust, macOS and Linux). Desktop app 1.0.1 (macOS on Ap
 - shipped: Docker images, build cache, volumes, the Docker Scout cache, and the free space inside Docker Desktop's disk image that a restart can trim. Docker is read only when it is already running. OrbStack data is shown for review.
 - shipped: Xcode DerivedData, DeviceSupport (iOS, watchOS, tvOS, visionOS), simulator runtimes, unavailable simulators and Archives (for review). macOS only.
 - shipped: Package caches for npm, pnpm (old store versions flagged), Yarn, Bun, pip, uv, conda, Cargo, Go, Gradle, Maven, Homebrew and CocoaPods.
-- unreleased: On Linux, the apt, dnf, libdnf5 and rpm-ostree system caches are listed for review with their size (partial when some folders can't be read) and the command to run yourself. They are report-only: lysosome never runs it, uses sudo or deletes them.
+- shipped: On Linux, the apt, dnf, libdnf5 and rpm-ostree system caches are listed for review with their size (partial when some folders can't be read) and the command to run yourself. They are report-only: lysosome never runs it, uses sudo or deletes them.
 - shipped: Android emulators and SDK system images. VS Code, Cursor and JetBrains caches.
 - shipped: App caches that no other detector owns: `~/Library/Caches` or `~/.cache` folders, Chromium browser profile caches, Electron app caches (Slack, Discord, …) and sandboxed apps' caches. Anything written in the last day is ACTIVE.
 - shipped: Sizes are measured like `du`, and hard links within an item are counted once.
@@ -31,8 +31,9 @@ Versions: CLI 0.5.1 (MIT, Rust, macOS and Linux). Desktop app 1.0.1 (macOS on Ap
 - shipped: `--skip <PATH>` leaves a folder out, which avoids macOS privacy prompts. `--top`, `--all` (also list active items) and `--depth` (repo search depth) shape the output. `--summary` prints totals by status, category and kind.
 - shipped: `lysosome caches` lists only the machine-wide items, filtered with `--category`.
 - shipped: `scan --share` makes a totals card with no paths and copies it to the clipboard. Nothing is uploaded.
-- unreleased: `--debug` (on `scan`, `worktrees` and `clean`) writes a session log next to the action log and prints its path: detectors run, items kept and why, and the commands invoked. The home folder is shown as `~` and file contents are never logged. Without the flag nothing is written.
-- unreleased: `lysosome --version` adds an `installed via:` line (Homebrew, cargo or release binary) when it can tell.
+- shipped: `--debug` (on `scan`, `worktrees` and `clean`) writes a session log next to the action log and prints its path: detectors run, items kept and why, and the commands invoked. The home folder is shown as `~` and file contents are never logged. Without the flag nothing is written.
+- shipped: A machine-wide detector that stalls is given up on after 2 minutes (`LYSOSOME_DETECTOR_TIMEOUT_MS`) with a warning, and the plan still lists what the others found. `--profile` and `--progress json` show how long each detector took.
+- shipped: `lysosome --version` adds an `installed via:` line (Homebrew, cargo or release binary) when it can tell.
 
 ## Clean
 
@@ -92,7 +93,7 @@ Versions: CLI 0.5.1 (MIT, Rust, macOS and Linux). Desktop app 1.0.1 (macOS on Ap
 
   It also has a comparison with npkill, a page for AI builders, a blog with RSS, `llms.txt` with a Markdown version of every page, and an API that agents can use to buy a license.
 - shipped: The CLI collects no telemetry. Its only network use is the optional `gh` lookups.
-- unreleased: `lysosome telemetry on` opts in to anonymous MCP usage events, which never include paths or names. `--offline`, `LYSOSOME_TELEMETRY=0` and `DO_NOT_TRACK=1` turn them off.
+- shipped: `lysosome telemetry on` opts in to anonymous MCP usage events, which never include paths or names. `--offline`, `LYSOSOME_TELEMETRY=0` and `DO_NOT_TRACK=1` turn them off.
 
 ## Not today
 

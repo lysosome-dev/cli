@@ -684,6 +684,57 @@ fn command_cleanups_run_the_tool_and_failures_are_reported_per_item() {
         .any(|e| e["outcome"] == "failed" && e["command"][0] == "brew"));
 }
 
+/// A detector that stalls (here `docker`, which never answers) is given up
+/// after its limit and reported; the plan still lists what the others found.
+#[test]
+fn a_stalled_detector_does_not_hold_up_the_plan() {
+    use std::os::unix::fs::PermissionsExt;
+    let fx = Fixture::new("make_caches.sh");
+    let docker = fx.p("bin/docker");
+    fs::write(&docker, "#!/bin/sh\nexec /bin/sleep 60\n").unwrap();
+    fs::set_permissions(&docker, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let out = caches_cmd(&fx)
+        .env("LYSOSOME_TOOL_TIMEOUT_MS", "50000")
+        .env("LYSOSOME_DETECTOR_TIMEOUT_MS", "4000")
+        .args(["clean", "--caches", "--json", "--progress", "json"])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{stderr}");
+
+    let events: Vec<Value> = stderr
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    let docker = events
+        .iter()
+        .find(|e| e["event"] == "detector" && e["id"] == "docker")
+        .expect("docker reported");
+    assert!(
+        docker["error"]
+            .as_str()
+            .unwrap()
+            .contains("gave up after 4s"),
+        "{docker:#}"
+    );
+    let ms = docker["duration_ms"].as_u64().unwrap();
+    assert!((4_000..40_000).contains(&ms), "{ms}");
+    assert!(events.iter().any(|e| e["event"] == "warning"
+        && e["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("docker scan failed")));
+
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    validate(&doc);
+    assert!(doc["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|i| i["path"].as_str().unwrap().ends_with(".cargo/registry")));
+}
+
 /// Regression test: a cache whose tool is gone (here `yarn`, a Yarn 2+
 /// global cache) is trashed instead, and the human output says so rather
 /// than claiming the tool ran.

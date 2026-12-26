@@ -365,6 +365,9 @@ pub fn run(args: &CleanArgs, global: &GlobalArgs) -> Result<CleanOutput> {
             &format!("skipping {} (not a folder)", m.display()),
         );
     }
+    if global.profile {
+        eprint!("{}", crate::scan::render_profile(&scan, &warn));
+    }
 
     // --- plan ---------------------------------------------------------------
     if args.only_exact {

@@ -247,6 +247,9 @@ impl Sizer {
     where
         F: Fn(&Path, &OsStr, usize) -> Split + Sync,
     {
+        if crate::limit::stopped() {
+            return 0; // given up on: the total is thrown away
+        }
         let listing = match list_dir(path, own) {
             Ok(l) => l,
             Err(_) => {

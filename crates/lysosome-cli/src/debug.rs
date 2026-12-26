@@ -142,7 +142,11 @@ pub fn scan_run(run: &ScanRun) {
                 r.findings,
                 r.elapsed.as_millis()
             )),
-            Some(e) => log(&format!("detector {} failed: {e:#}", r.id)),
+            Some(e) => log(&format!(
+                "detector {} failed after {} ms: {e:#}",
+                r.id,
+                r.elapsed.as_millis()
+            )),
         }
     }
     let s = &run.report.skipped;

@@ -249,7 +249,7 @@ Only PRs merged into the repository's default branch, from a branch of the repos
 | `--all` | | Also list active worktrees |
 | `--top N` | `30` | Rows (or, in `scan`, projects) to show per section |
 | `--json` | | Print the versioned JSON report instead of a table |
-| `--profile` | | Print phase (walk / git / size / artifacts) and per-detector timings to stderr |
+| `--profile` | | Print phase (walk / git / size / artifacts) and per-detector timings to stderr (`scan`, `worktrees`, `caches`, `clean`) |
 | `--no-gh` | | Don't ask GitHub (via `gh`) whether worktrees were squash-merged or have an open PR |
 | `--offline` | | Never use the network (today: same as `--no-gh`) |
 | `--no-color` | | Disable color (`NO_COLOR` is honored too; color is off when piped) |
@@ -417,7 +417,9 @@ The server sends no usage events unless you turned them on with `lysosome teleme
 
 `--json` prints a stable, versioned document (described by [`schema/lysosome.schema.json`](schema/lysosome.schema.json), JSON Schema 2020-12). Only additive changes happen within a `schema_version`. `lysosome clean --json` prints the plan, and with `--yes` each item's result, described by [`schema/clean.schema.json`](schema/clean.schema.json). `scan --summary --json` and `worktrees --summary --json` print just the totals and the `--top` biggest items ([`schema/summary.schema.json`](schema/summary.schema.json)). If a command run with `--json` fails, stdout gets `{"error": {"code", "message", "hint"}}` instead (exit status 1, or 2 for a command-line mistake), described by [`schema/error.schema.json`](schema/error.schema.json). Without `--json`, every error comes with a `hint:` line saying how to fix it.
 
-**Progress for programs.** `--progress json` writes one JSON event per line to **stderr** while stdout keeps the report, so a GUI or script can show live progress: `phase_start` (with a human `label`), throttled `advance` counts, `phase_finish`, a `detector` event as each detector finishes (`{"id": "docker", "findings": 32, "error": null}`) followed by a `findings` event carrying that detector's finding objects exactly as they will appear in the report (so a client can draw partial results while the scan runs), and during `clean --yes` a `plan` event followed by one `item` event per item. Events are described by [`schema/progress.schema.json`](schema/progress.schema.json); ignore events you don't know.
+**Slow detectors.** A cache, AI model, Docker, Xcode, Android, editor or app detector that takes longer than 2 minutes is given up on: a warning names it, its items are left out, and everything the others found is still listed. `LYSOSOME_DETECTOR_TIMEOUT_MS` changes the limit. The walk of your own folders (worktrees and artifacts) has no limit.
+
+**Progress for programs.** `--progress json` writes one JSON event per line to **stderr** while stdout keeps the report, so a GUI or script can show live progress: `phase_start` (with a human `label`), throttled `advance` counts, `phase_finish`, a `detector` event as each detector finishes (`{"id": "docker", "findings": 32, "error": null, "duration_ms": 210}`) followed by a `findings` event carrying that detector's finding objects exactly as they will appear in the report (so a client can draw partial results while the scan runs), and during `clean --yes` a `plan` event followed by one `item` event per item. Events are described by [`schema/progress.schema.json`](schema/progress.schema.json); ignore events you don't know.
 
 ```bash
 lysosome scan --json --progress json 2> >(jq -c 'select(.event=="detector")') > report.json

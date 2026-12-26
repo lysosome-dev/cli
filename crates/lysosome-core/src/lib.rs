@@ -22,6 +22,7 @@ pub mod detector;
 pub mod detectors;
 pub mod error;
 pub mod git;
+mod limit;
 pub mod model;
 pub mod progress;
 pub mod projects;

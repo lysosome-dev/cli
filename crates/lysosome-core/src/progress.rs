@@ -56,14 +56,16 @@ pub trait Progress: Sync {
     /// The phase finished.
     fn finish(&self, _phase: Phase) {}
     /// A detector finished. `id` is its stable id (`"ollama"`, `"worktrees"`),
-    /// `findings` how many items it reported, `error` why it failed, if it did.
-    /// Called from the detector's own thread, as soon as it is done.
+    /// `findings` how many items it reported, `error` why it failed (or was
+    /// given up on), if it did, `took` how long it ran.
+    /// Called as soon as it is done, from a thread of its own.
     fn detector_finished(
         &self,
         _id: &'static str,
         _category: crate::model::Category,
         _findings: usize,
         _error: Option<&str>,
+        _took: std::time::Duration,
     ) {
     }
     /// A detector's findings, exactly as they will appear in the report, sent

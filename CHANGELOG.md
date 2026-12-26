@@ -7,6 +7,19 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-25
+
+### Security
+
+- **A running `claude` process protects its folder even without a session
+  record.** Records can be missing (older Claude Code, a cleared or different
+  config folder), so lysosome also lists this user's running Claude Code
+  processes and their current folder (macOS: `proc_pidinfo`, Linux:
+  `/proc/<pid>/cwd`; the same answer as `pgrep claude` + `lsof -d cwd`, with
+  no tools spawned). Each one counts as a live session in that folder.
+- Updated `serde_json` to 1.0.157 for RUSTSEC-2026-0649, RUSTSEC-2026-0650 and
+  RUSTSEC-2026-0659.
+
 ### Added
 
 - **Opt-in, off-by-default anonymous MCP usage events.** `lysosome telemetry
@@ -17,6 +30,23 @@ All notable changes to this project are documented here. The format follows
   paths, names, sizes or tool arguments. Batches go through your system
   `curl` in the background (3 s timeout). `lysosome mcp --offline`,
   `LYSOSOME_TELEMETRY=0` and `DO_NOT_TRACK=1` always win.
+- **How long each detector took.** `clean` now honors `--profile`, and
+  `detector` events of `--progress json` carry `duration_ms`.
+- **Linux system package caches, for review.** `scan` lists the apt, dnf,
+  libdnf5 and rpm-ostree caches with their size and the command to run
+  yourself. Report only: lysosome never runs it, uses sudo or deletes them.
+- `--debug` on `scan`, `worktrees` and `clean` writes a session log next to
+  the action log and prints its path: detectors run, items kept and why, and
+  the commands invoked. The home folder is shown as `~`, and file contents are
+  never logged.
+- `lysosome --version` adds an `installed via:` line (Homebrew, cargo or
+  release binary) when it can tell.
+
+### Changed
+
+- **Breaking for `lysosome-core` users:** `Progress::detector_finished` takes a
+  new `took: Duration` argument, how long the detector ran. The command line
+  and the `--json` output stay compatible.
 
 ### Changed
 
@@ -30,21 +60,17 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **One slow detector no longer holds up the whole scan or plan.** Detectors
+  shared one set of threads for measuring folders, so while one was stuck
+  (macOS can hold a read of another app's `~/Library/Containers` folder for
+  minutes), others that were already done, such as Docker, waited to report.
+  Each now measures on its own threads. A cache, AI model, Docker, Xcode,
+  Android, editor or app detector that takes longer than 2 minutes is given up
+  on with a warning, and the rest is listed as usual;
+  `LYSOSOME_DETECTOR_TIMEOUT_MS` changes the limit.
 - `clean` no longer says it "ran" a cache's tool when the tool was missing
   from PATH and the cache folder went to the Trash instead: the row now says
   `trashed` (or `deleted` with `--permanent`) and gives the reason underneath.
-
-### Security
-
-- **A running `claude` process protects its folder even without a session
-  record.** Records can be missing (older Claude Code, a cleared or different
-  config folder), so lysosome also lists this user's running Claude Code
-  processes and their current folder (macOS: `proc_pidinfo`, Linux:
-  `/proc/<pid>/cwd`; the same answer as `pgrep claude` + `lsof -d cwd`, with
-  no tools spawned). Each one counts as a live session in that folder.
-
-### Fixed
-
 - **conda caches are cleaned even when conda isn't on PATH.** `conda init`
   only sets up login shells, so from a script, cron job or agent `clean`
   skipped the item with "`conda` is no longer on PATH". It now runs the conda
@@ -421,7 +447,8 @@ First release.
   and a Homebrew tap (`brew install lysosome-dev/tap/lysosome`). Archives
   include man pages and shell completions.
 
-[Unreleased]: https://github.com/lysosome-dev/cli/compare/v0.5.1...HEAD
+[Unreleased]: https://github.com/lysosome-dev/cli/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/lysosome-dev/cli/compare/v0.5.1...v0.6.0
 [0.5.1]: https://github.com/lysosome-dev/cli/compare/v0.4.1...v0.5.1
 [0.4.1]: https://github.com/lysosome-dev/cli/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/lysosome-dev/cli/compare/v0.3.0...v0.4.0
