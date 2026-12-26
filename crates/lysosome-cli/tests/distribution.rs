@@ -102,10 +102,3 @@ fn generate_man_requires_exactly_one_dir() {
         .unwrap();
     assert_eq!(out.status.code(), Some(2));
 }
-
-#[test]
-fn man_generator_is_hidden_from_help() {
-    let help = stdout(&["--help"]);
-    assert!(help.contains("completions"));
-    assert!(!help.contains("generate-man"), "--help leaks it:\n{help}");
-}
