@@ -21,6 +21,7 @@ All notable changes to this project are documented here. The format follows
 ### Changed
 
 - `lysosome-core`: `model::Skipped` has a new public field, `app_data`.
+
 ### Fixed
 
 - `clean --empty-own-trash` no longer takes something you trashed later under
