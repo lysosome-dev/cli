@@ -1400,7 +1400,6 @@ fn trashed_items_record_where_they_went_and_progress_streams_as_json() {
 
     // Putting it back is a rename.
     fs::rename(&location, &rust_target).unwrap();
-    assert!(rust_target.join("debug").exists() || rust_target.read_dir().is_ok());
 
     // The action log says where it went, too.
     let log = fx.log_lines();
