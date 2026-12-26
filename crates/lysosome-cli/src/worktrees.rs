@@ -179,7 +179,7 @@ fn render_table(scan: &WorktreeScan, args: &View, p: &Painter, paths: &PathShort
     } else {
         render_body(o, scan, args, p, paths);
     }
-    footer(o, scan, p, &roots);
+    footer(o, scan, p, &roots, paths);
     out
 }
 
@@ -463,7 +463,7 @@ pub fn path_cell(short: &str, p: &Painter, active: bool) -> String {
     }
 }
 
-fn footer(o: &mut String, scan: &WorktreeScan, p: &Painter, roots: &str) {
+fn footer(o: &mut String, scan: &WorktreeScan, p: &Painter, roots: &str, paths: &PathShortener) {
     writeln!(o).ok();
     writeln!(
         o,
@@ -476,6 +476,9 @@ fn footer(o: &mut String, scan: &WorktreeScan, p: &Painter, roots: &str) {
         ))
     )
     .ok();
+    if let Some(l) = crate::ui::app_data_line(paths) {
+        writeln!(o, "  {}", p.dim(l)).ok();
+    }
     let denied = scan.stats.permission_denied;
     let other = scan.stats.other_errors;
     if denied > 0 || other > 0 {

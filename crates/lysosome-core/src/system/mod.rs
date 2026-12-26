@@ -31,6 +31,7 @@ use crate::error::{Error, Result};
 use crate::limit;
 use crate::model::{Category, Cleanup, Finding, Status, Tier};
 use crate::size::Sizer;
+use crate::walk::in_skipped_app_data;
 
 mod ai;
 mod android;
@@ -408,6 +409,9 @@ fn to_finding(item: Item, size: u64) -> Finding {
 
 /// `(allocated bytes, unreadable entries)` of a path, or `None` if it doesn't exist.
 pub(crate) fn measure(path: &Path) -> Option<(u64, u64)> {
+    if in_skipped_app_data(path) {
+        return None;
+    }
     let sizer = Sizer::new(path).ok()?;
     let bytes = sizer.size_of(path);
     Some((bytes, sizer.errors()))
@@ -415,12 +419,39 @@ pub(crate) fn measure(path: &Path) -> Option<(u64, u64)> {
 
 // ---------------------------------------------------------------------------
 // Filesystem helpers (never follow symlinks)
+//
+// Each one finds nothing in the folders left out by `walk::skip_app_data`, so
+// detectors reach a location through these, not through `std::fs`.
+
+/// `lstat`.
+pub(crate) fn lstat(path: &Path) -> Option<std::fs::Metadata> {
+    if in_skipped_app_data(path) {
+        return None;
+    }
+    std::fs::symlink_metadata(path).ok()
+}
+
+/// The entries of `dir`; none if it can't be read.
+fn list(dir: &Path) -> impl Iterator<Item = std::fs::DirEntry> {
+    let rd = if in_skipped_app_data(dir) {
+        None
+    } else {
+        std::fs::read_dir(dir).ok()
+    };
+    rd.into_iter().flatten().flatten()
+}
+
+/// A text file's contents.
+pub(crate) fn read_text(path: &Path) -> Option<String> {
+    if in_skipped_app_data(path) {
+        return None;
+    }
+    std::fs::read_to_string(path).ok()
+}
 
 /// `path` if it is a real directory (not a symlink to one).
 pub(crate) fn real_dir(path: PathBuf) -> Option<PathBuf> {
-    std::fs::symlink_metadata(&path)
-        .is_ok_and(|m| m.is_dir())
-        .then_some(path)
+    lstat(&path).is_some_and(|m| m.is_dir()).then_some(path)
 }
 
 /// First candidate that is a real directory.
@@ -430,11 +461,7 @@ pub(crate) fn first_dir(candidates: impl IntoIterator<Item = PathBuf>) -> Option
 
 /// Real subdirectories of `dir`, sorted by name.
 pub(crate) fn subdirs(dir: &Path) -> Vec<PathBuf> {
-    let Ok(rd) = std::fs::read_dir(dir) else {
-        return Vec::new();
-    };
-    let mut v: Vec<PathBuf> = rd
-        .flatten()
+    let mut v: Vec<PathBuf> = list(dir)
         .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
         .map(|e| e.path())
         .collect();
@@ -444,11 +471,7 @@ pub(crate) fn subdirs(dir: &Path) -> Vec<PathBuf> {
 
 /// Regular files directly inside `dir`, sorted by name.
 pub(crate) fn files(dir: &Path) -> Vec<PathBuf> {
-    let Ok(rd) = std::fs::read_dir(dir) else {
-        return Vec::new();
-    };
-    let mut v: Vec<PathBuf> = rd
-        .flatten()
+    let mut v: Vec<PathBuf> = list(dir)
         .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
         .map(|e| e.path())
         .collect();
@@ -458,7 +481,7 @@ pub(crate) fn files(dir: &Path) -> Vec<PathBuf> {
 
 /// Newest of mtime (and, for files, atime) of one entry.
 pub(crate) fn touched(path: &Path) -> Option<SystemTime> {
-    let m = std::fs::symlink_metadata(path).ok()?;
+    let m = lstat(path)?;
     let mtime = m.modified().ok();
     let atime = if m.is_file() { m.accessed().ok() } else { None };
     mtime.into_iter().chain(atime).max()
@@ -469,10 +492,7 @@ pub(crate) fn touched(path: &Path) -> Option<SystemTime> {
 /// listing a folder (including our own scan) updates them.
 pub(crate) fn last_used(path: &Path) -> Option<SystemTime> {
     let own = touched(path);
-    let Ok(rd) = std::fs::read_dir(path) else {
-        return own;
-    };
-    rd.flatten()
+    list(path)
         .filter_map(|e| touched(&e.path()))
         .chain(own)
         .max()

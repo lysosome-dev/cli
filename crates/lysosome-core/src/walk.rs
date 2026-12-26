@@ -88,6 +88,40 @@ pub fn skip_paths() -> Vec<PathBuf> {
     SKIP_PATHS.get().cloned().unwrap_or_default()
 }
 
+/// Where macOS keeps other apps' data, below the home folder. Reading there
+/// makes macOS ask the user for permission.
+const APP_DATA_DIRS: [&str; 2] = ["Library/Containers", "Library/Group Containers"];
+
+/// The [`APP_DATA_DIRS`] to leave alone: as reported, and in every spelling of
+/// the home folder.
+static APP_DATA: OnceLock<(Vec<PathBuf>, Vec<PathBuf>)> = OnceLock::new();
+
+/// Leave other apps' data (`~/Library/Containers`, `~/Library/Group
+/// Containers`) alone in this process: no walk and no detector lists, reads or
+/// stats anything there. Call once, before scanning; later calls are ignored.
+pub fn skip_app_data(home: &Path) {
+    let under = |h: &Path| APP_DATA_DIRS.map(|d| h.join(d)).to_vec();
+    let shown = under(home);
+    let mut all = shown.clone();
+    // Only the home folder is resolved: resolving the folders would stat them.
+    if let Ok(real) = fs::canonicalize(home) {
+        if real != home {
+            all.extend(under(&real));
+        }
+    }
+    let _ = APP_DATA.set((shown, all));
+}
+
+/// The folders left out by [`skip_app_data`]; empty unless it was called.
+pub fn skipped_app_data() -> Vec<PathBuf> {
+    APP_DATA.get().map(|a| a.0.clone()).unwrap_or_default()
+}
+
+/// Is `path` in a folder left out by [`skip_app_data`]? Never touches the disk.
+pub(crate) fn in_skipped_app_data(path: &Path) -> bool {
+    APP_DATA.get().is_some_and(|a| is_within(path, &a.1))
+}
+
 /// Is `path` one of the `skip` folders or inside one? Callers that follow a
 /// pointer out of the walked tree (a worktree's `.git` file, a repo's
 /// worktree list) check this before reading anything there.
@@ -173,7 +207,10 @@ impl Default for WalkOptions {
         WalkOptions {
             max_depth: 8,
             skip_dirs: SKIP_DIRS.iter().map(OsString::from).collect(),
-            skip_paths: SKIP_PATHS.get().cloned().unwrap_or_default(),
+            skip_paths: skip_paths()
+                .into_iter()
+                .chain(APP_DATA.get().into_iter().flat_map(|a| a.1.clone()))
+                .collect(),
         }
     }
 }

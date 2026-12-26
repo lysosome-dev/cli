@@ -419,6 +419,8 @@ The server sends no usage events unless you turned them on with `lysosome teleme
 
 **Slow detectors.** A cache, AI model, Docker, Xcode, Android, editor or app detector that takes longer than 2 minutes is given up on: a warning names it, its items are left out, and everything the others found is still listed. `LYSOSOME_DETECTOR_TIMEOUT_MS` changes the limit. The walk of your own folders (worktrees and artifacts) has no limit.
 
+**No macOS privacy prompts.** Finding Docker Desktop's and OrbStack's disk images and sandboxed apps' caches means looking in `~/Library/Containers` and `~/Library/Group Containers`, where macOS asks first ("would like to access data from other apps"). Set `LYSOSOME_SKIP_APP_DATA=1` to leave both folders alone, for example in the environment of an agent or of `lysosome mcp`: those items are then missing, `docker system df` items stay, and the scan says what it left out (`skipped.app_data` in `--json`).
+
 **Progress for programs.** `--progress json` writes one JSON event per line to **stderr** while stdout keeps the report, so a GUI or script can show live progress: `phase_start` (with a human `label`), throttled `advance` counts, `phase_finish`, a `detector` event as each detector finishes (`{"id": "docker", "findings": 32, "error": null, "duration_ms": 210}`) followed by a `findings` event carrying that detector's finding objects exactly as they will appear in the report (so a client can draw partial results while the scan runs), and during `clean --yes` a `plan` event followed by one `item` event per item. Events are described by [`schema/progress.schema.json`](schema/progress.schema.json); ignore events you don't know.
 
 ```bash

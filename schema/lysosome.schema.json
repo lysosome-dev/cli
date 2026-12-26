@@ -348,7 +348,12 @@
       "properties": {
         "permission_denied": { "type": "integer", "minimum": 0 },
         "other_errors": { "type": "integer", "minimum": 0 },
-        "missing_roots": { "type": "array", "items": { "type": "string" } }
+        "missing_roots": { "type": "array", "items": { "type": "string" } },
+        "app_data": {
+          "description": "Other apps' data folders left out because LYSOSOME_SKIP_APP_DATA is set (macOS). Absent otherwise. Added in 0.7.0.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/path" }
+        }
       }
     }
   }

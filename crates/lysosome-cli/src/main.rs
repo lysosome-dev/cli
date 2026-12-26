@@ -368,6 +368,14 @@ fn main() -> ExitCode {
     // `~` too, for callers without a shell (MCP client configs).
     let skip: Vec<PathBuf> = cli.global.skip.iter().map(|p| expand_tilde(p)).collect();
     lysosome_core::walk::set_skip_paths(&skip);
+    // macOS asks the user before a program reads other apps' data, and in
+    // agent sessions it asks again for every process.
+    let on = std::env::var_os("LYSOSOME_SKIP_APP_DATA").is_some_and(|v| !v.is_empty() && v != "0");
+    if cfg!(target_os = "macos") && on {
+        if let Some(home) = dirs::home_dir() {
+            lysosome_core::walk::skip_app_data(&home);
+        }
+    }
     let json = cli.command.as_ref().is_some_and(Command::json);
     if cli.global.debug {
         match &cli.command {
