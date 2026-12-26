@@ -72,9 +72,32 @@ pub struct ScanOptions {
     /// long it has been idle. [`ScanOptions::new`] reads the current user's
     /// (see [`LiveSessions::default_dirs_from_env`]).
     pub live_sessions: LiveSessions,
+    /// Analyze and measure only these worktrees and artifact folders
+    /// (canonical paths), plus the worktrees inside or around them. The walk
+    /// still covers all the roots. Every finding reported is the one a full
+    /// scan reports, unless [`crate::projects::ProjectScan::sizes_need_full_scan`]
+    /// says otherwise; findings for anything else are missing. `None`: everything.
+    pub only_paths: Option<Vec<PathBuf>>,
 }
 
 impl ScanOptions {
+    /// Drop the worktrees [`ScanOptions::only_paths`] doesn't need. A
+    /// worktree's verdict depends on every worktree inside it, so one that
+    /// holds a chosen path keeps all of those too.
+    pub(crate) fn retain_chosen(&self, candidates: &mut Vec<discover::Candidate>) {
+        let Some(only) = &self.only_paths else {
+            return;
+        };
+        let mut tops = only.clone();
+        tops.extend(
+            candidates
+                .iter()
+                .filter(|c| only.iter().any(|o| o.starts_with(&c.path)))
+                .map(|c| c.path.clone()),
+        );
+        candidates.retain(|c| tops.iter().any(|t| c.path.starts_with(t)));
+    }
+
     pub fn new(roots: Vec<PathBuf>) -> Self {
         ScanOptions {
             roots,
@@ -85,6 +108,7 @@ impl ScanOptions {
             git_concurrency: None,
             github: false,
             live_sessions: LiveSessions::load(&LiveSessions::default_dirs_from_env()),
+            only_paths: None,
         }
     }
 }
@@ -231,6 +255,11 @@ pub struct ScanStats {
     pub size_errors: u64,
     /// `gh` processes run (squash-merge lookups).
     pub gh_calls: u64,
+    /// Set when [`ScanOptions::only_paths`] left folders out and a chosen
+    /// worktree's status depends on GitHub. Whether `gh` answers for it can
+    /// depend on the other repositories (one it can't open stops the lookups
+    /// on that host), so nothing was asked and only a full scan can tell.
+    pub github_needs_full_scan: bool,
     pub total: Duration,
 }
 
@@ -340,9 +369,10 @@ pub fn scan(opts: &ScanOptions, progress: &dyn Progress) -> Result<WorktreeScan>
 
     // 1. walk
     progress.start(Phase::Walk, None);
-    let found = timed(&mut timings, Phase::Walk, || {
+    let mut found = timed(&mut timings, Phase::Walk, || {
         discover::discover(&walk_roots, opts.max_depth, progress)
     });
+    opts.retain_chosen(&mut found.candidates);
     progress.finish(Phase::Walk);
     Ok(analyze_found(
         &git,
@@ -414,12 +444,16 @@ pub(crate) fn analyze_found(
             });
             let git_elapsed = t.elapsed();
             let t = Instant::now();
-            let gh_calls = if opts.github {
-                apply_github(git, &mut wts)
-            } else {
-                0
-            };
-            (wts, git_elapsed, (t.elapsed(), gh_calls))
+            let mut gh_calls = 0;
+            let mut gh_needs_full = false;
+            if opts.github && wts.iter().any(|w| w.squash_candidate) {
+                match Gh::from_process() {
+                    Some(_) if opts.only_paths.is_some() => gh_needs_full = true,
+                    Some(gh) => gh_calls = apply_github(&gh, git, &mut wts),
+                    None => {}
+                }
+            }
+            (wts, git_elapsed, (t.elapsed(), gh_calls, gh_needs_full))
         });
         let t = Instant::now();
         let measured: Vec<Measured> = candidates
@@ -437,7 +471,7 @@ pub(crate) fn analyze_found(
         (git_out, (measured, size_elapsed))
     });
     progress.finish(Phase::Analyze);
-    let (mut worktrees, git_elapsed, (gh_elapsed, gh_calls)) = git_out;
+    let (mut worktrees, git_elapsed, (gh_elapsed, gh_calls, github_needs_full_scan)) = git_out;
     let (measured, size_elapsed) = size_out;
     timings.push(PhaseTiming {
         phase: Phase::Git,
@@ -504,6 +538,7 @@ pub(crate) fn analyze_found(
             other_errors: walk.other_errors,
             git_calls: git.calls(),
             gh_calls,
+            github_needs_full_scan,
             size_errors,
             total: started.elapsed(),
         },
@@ -621,18 +656,12 @@ pub(crate) fn resolve_nesting(wts: &mut [Worktree]) {
     }
 }
 
-/// Ask GitHub about every squash-merge candidate (when `gh` is installed and
-/// signed in) and apply the verdicts. Returns the number of `gh` calls.
-fn apply_github(git: &Git, wts: &mut [Worktree]) -> u64 {
+/// Ask GitHub about every squash-merge candidate and apply the verdicts.
+/// Returns the number of `gh` calls.
+fn apply_github(gh: &Gh, git: &Git, wts: &mut [Worktree]) -> u64 {
     let idx: Vec<usize> = (0..wts.len())
         .filter(|i| wts[*i].squash_candidate)
         .collect();
-    if idx.is_empty() {
-        return 0;
-    }
-    let Some(gh) = Gh::from_process() else {
-        return 0;
-    };
     let jobs: Vec<(&Path, &str, bool)> = idx
         .iter()
         .map(|i| {

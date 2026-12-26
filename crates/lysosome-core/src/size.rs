@@ -92,9 +92,33 @@ pub struct Sizer {
     errors: AtomicU64,
 }
 
-/// Hard-linked inodes (`nlink > 1`) found by a [`Sizer::collecting`] sizer:
-/// `(dev, ino) -> allocated bytes`, each inode once.
-pub(crate) type Links = HashMap<(u64, u64), u64>;
+/// One hard-linked inode found by a [`Sizer::collecting`] sizer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Link {
+    /// Allocated bytes.
+    pub bytes: u64,
+    /// Names the inode has on its filesystem.
+    pub nlink: u64,
+    /// Names of it this sizer came across.
+    pub seen: u64,
+}
+
+/// Hard-linked inodes (`nlink > 1`) found by a [`Sizer::collecting`] sizer,
+/// by `(dev, ino)`, each inode once.
+pub(crate) type Links = HashMap<(u64, u64), Link>;
+
+/// Does an inode in these trees have a name outside all of them? Then
+/// [`attribute_links`] could credit its bytes elsewhere if more trees were
+/// measured, so the trees' sizes are only final on their own when this is
+/// false.
+pub(crate) fn linked_elsewhere<'a>(trees: impl IntoIterator<Item = &'a Links>) -> bool {
+    let mut left: HashMap<(u64, u64), u64> = HashMap::new();
+    for (k, l) in trees.into_iter().flatten() {
+        let n = left.entry(*k).or_insert(l.nlink);
+        *n = n.saturating_sub(l.seen);
+    }
+    left.values().any(|n| *n > 0)
+}
 
 /// Attribute hard-linked inodes across independently measured trees, in the
 /// given order: each inode's bytes go to the first tree that holds it. With
@@ -108,7 +132,7 @@ pub(crate) fn attribute_links<'a>(trees: impl IntoIterator<Item = &'a Links>) ->
             links
                 .iter()
                 .filter(|(k, _)| seen.insert(**k))
-                .map(|(_, b)| *b)
+                .map(|(_, l)| l.bytes)
                 .sum()
         })
         .collect()
@@ -162,7 +186,13 @@ impl Sizer {
                 shard
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
-                    .insert(key, bytes);
+                    .entry(key)
+                    .or_insert(Link {
+                        bytes,
+                        nlink,
+                        seen: 0,
+                    })
+                    .seen += 1;
                 return 0;
             }
             let shard = &self.seen[(key.1 ^ key.0) as usize % SHARDS];

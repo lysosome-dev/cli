@@ -275,6 +275,11 @@ pub struct Excluded {
     /// ([`Plan::subset`]). Omitted from JSON when zero.
     #[serde(skip_serializing_if = "Count::is_zero")]
     pub deselected: Count,
+    /// Only the chosen items were looked at ([`chosen_paths`]), so nothing
+    /// else could be counted: every count is zero. Omitted from JSON when
+    /// false.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub not_counted: bool,
 }
 
 /// The output of [`plan`].
@@ -287,6 +292,46 @@ pub struct Plan {
     pub reclaimable_bytes: u64,
     pub permanent: bool,
     pub excluded: Excluded,
+}
+
+/// The folders to look at when every `--only` value is the exact id of a
+/// worktree or a build folder: a scan of just those
+/// ([`crate::worktree::ScanOptions::only_paths`]) can then stand in for a full
+/// one, provided [`plans_every_id`] holds for its plan. `None` when any value
+/// could match something else (a glob, kind, name, path or other id).
+pub fn chosen_paths(sel: &Selection) -> Option<Vec<PathBuf>> {
+    if sel.only.is_empty() {
+        return None;
+    }
+    sel.only
+        .iter()
+        .map(|id| {
+            // U+FFFD stands for bytes that aren't UTF-8: the id is then not
+            // the path, and may name several.
+            if id.contains(['*', '?', char::REPLACEMENT_CHARACTER]) {
+                return None;
+            }
+            let (kind, path) = id.split_once(':')?;
+            let path = PathBuf::from(path);
+            let exact = if kind == "worktree" {
+                // With strip_artifacts this selects the folders inside it,
+                // whose ids are others.
+                !sel.strip_artifacts
+            } else {
+                let kind = std::ffi::OsStr::new(kind);
+                artifacts::is_artifact_dir(kind) && path.file_name() == Some(kind)
+            };
+            (exact && path.is_absolute()).then_some(path)
+        })
+        .collect()
+}
+
+/// Is every `--only` value the id of an item in `plan`? If not, a plan made
+/// from [`chosen_paths`] can't be trusted to say why: scan everything.
+pub fn plans_every_id(plan: &Plan, sel: &Selection) -> bool {
+    sel.only
+        .iter()
+        .all(|id| plan.items.iter().any(|i| i.id == *id))
 }
 
 /// Decide what to clean. Pure: reads only the findings.

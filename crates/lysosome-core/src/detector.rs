@@ -25,6 +25,9 @@ pub struct ScanContext<'a> {
     /// Squash-merge lookups through `gh` (see [`worktree::gh`]). Off by
     /// default (no network unless asked).
     pub github: bool,
+    /// Analyze only these worktrees and artifact folders (see
+    /// [`worktree::ScanOptions::only_paths`]).
+    pub only_paths: Option<Vec<PathBuf>>,
     pub progress: &'a dyn Progress,
     /// The project walk, computed once and shared by the worktree and artifact detectors.
     projects: OnceLock<std::result::Result<Arc<ProjectScan>, Arc<Error>>>,
@@ -39,6 +42,7 @@ impl<'a> ScanContext<'a> {
             max_depth: worktree::DEFAULT_MAX_DEPTH,
             now: SystemTime::now(),
             github: false,
+            only_paths: None,
             progress: &NoProgress,
             projects: OnceLock::new(),
         }
@@ -54,6 +58,7 @@ impl<'a> ScanContext<'a> {
                 opts.max_depth = self.max_depth;
                 opts.now = self.now;
                 opts.github = self.github;
+                opts.only_paths = self.only_paths.clone();
                 opts.live_sessions =
                     worktree::LiveSessions::load(&worktree::LiveSessions::default_dirs(&self.home));
                 projects::scan(&opts, self.progress)

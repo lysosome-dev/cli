@@ -7,6 +7,18 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- **Cleaning chosen items no longer re-checks every project.** When every
+  `--only` value is the exact id of a worktree or build folder, `clean` runs
+  git and measures sizes only for those items and the worktrees inside or
+  around them. If any of them can't be planned that way, needs GitHub's answer
+  (`gh`), or has a check that fails, everything is scanned as before. The
+  checks right before removal are unchanged. A damaged worktree elsewhere in
+  the same repository no longer holds a chosen one back. Such a run
+  doesn't know what else is held back: `excluded` is then all zeros with
+  `"not_counted": true`. Set `LYSOSOME_FULL_SCAN=1` to always scan everything.
+
 ### Fixed
 
 - `clean --empty-own-trash` no longer takes something you trashed later under

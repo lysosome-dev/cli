@@ -209,6 +209,10 @@
         "deselected": {
           "description": "Planned items left unticked in `clean --interactive` (which never prints JSON today). Optional: omitted when zero.",
           "$ref": "#/$defs/count"
+        },
+        "not_counted": {
+          "description": "true when every --only value was the exact id of a worktree or build folder, so only those items were looked at: the counts are then all zero and say nothing about the rest. Omitted when the counts are real.",
+          "type": "boolean"
         }
       }
     },

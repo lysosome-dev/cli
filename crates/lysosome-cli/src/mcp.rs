@@ -338,7 +338,7 @@ fn tools() -> Value {
         },
         {
             "name": "clean",
-            "description": "Clean up safely. Without confirm it is a dry run that returns the plan (schema/clean.schema.json) and a plan_token, and changes nothing. With confirm: true and plan: <plan_token>, it cleans exactly the dry run's items; with confirm: true and exact item ids in only, just those items (then pass the same roots, days, depth, tier and scope as the dry run, because the items are found again). Each is re-checked first, files go to the Trash, dirty, unpushed or REVIEW items are never touched. Show the plan to the user and get their OK before confirming. A long clean returns {status: running, job} and continues in the background; poll clean_status.",
+            "description": "Clean up safely. Without confirm it is a dry run that returns the plan (schema/clean.schema.json) and a plan_token, and changes nothing. With confirm: true and plan: <plan_token>, it cleans exactly the dry run's items; with confirm: true and exact item ids in only, just those items (then pass the same roots, days, depth, tier and scope as the dry run, because the items are found again). Each is re-checked first, files go to the Trash, dirty, unpushed or REVIEW items are never touched. When only has just exact ids, only those are checked: excluded then says not_counted: true, and its zeros don't mean nothing else was held back. Show the plan to the user and get their OK before confirming. A long clean returns {status: running, job} and continues in the background; poll clean_status.",
             "inputSchema": object(clean),
             "annotations": {
                 "title": "Clean up reclaimable disk",
