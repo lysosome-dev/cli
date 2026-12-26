@@ -560,12 +560,14 @@ fn a_command_stopped_at_the_timeout_says_why_and_counts_what_it_freed() {
     std::fs::write(store.join("used"), vec![7u8; 64 * 1024]).unwrap();
     let planned = crate::size::allocated_size(&store.join("unused"))
         + crate::size::allocated_size(&store.join("used"));
+    let ready = base.join("ready");
     let tool = bin.join("hangclean");
     std::fs::write(
         &tool,
         format!(
-            "#!/bin/sh\nrm '{}'\necho 'Removed 1 package'\nexec sleep 30\n",
-            store.join("unused").display()
+            "#!/bin/sh\nrm '{}'\necho 'Removed 1 package'\n: > '{}'\nexec sleep 120\n",
+            store.join("unused").display(),
+            ready.display()
         ),
     )
     .unwrap();
@@ -580,16 +582,30 @@ fn a_command_stopped_at_the_timeout_says_why_and_counts_what_it_freed() {
     let trash = DirTrash::new(base.join("t"));
     let mut ex = Executor::new(&trash, base.join("home"), None);
     ex.path_env = Some(bin.as_os_str().to_owned());
-    ex.command_timeout = Duration::from_secs(1);
-    let started = std::time::Instant::now();
-    let r = ex.execute(&p, &mut |_, _, _| {}).unwrap().remove(0);
-    assert!(
-        started.elapsed() < Duration::from_secs(20),
-        "it was stopped"
-    );
+    // A busy machine can take seconds to start a new script. If the limit hit
+    // before the script got as far as hanging, try again with a longer one.
+    let mut limits = [1, 5, 20, 60].into_iter();
+    let (secs, r) = loop {
+        let secs = limits
+            .next()
+            .expect("the script never got as far as hanging");
+        std::fs::write(store.join("unused"), vec![7u8; 64 * 1024]).unwrap();
+        ex.command_timeout = Duration::from_secs(secs);
+        let started = std::time::Instant::now();
+        let r = ex.execute(&p, &mut |_, _, _| {}).unwrap().remove(0);
+        assert!(
+            started.elapsed() < Duration::from_secs(120),
+            "it was stopped, not waited for"
+        );
+        // Not a timeout: retrying can't help, let the checks below report it.
+        if ready.exists() || !r.message.contains("was still running after") {
+            break (secs, r);
+        }
+    };
     assert_eq!(r.outcome, Outcome::Failed);
+    let stopped = format!("`hangclean clean` was still running after {secs}s and was stopped");
     for want in [
-        "`hangclean clean` was still running after 1s and was stopped",
+        stopped.as_str(),
         "last output: Removed 1 package",
         "run `hangclean clean` yourself",
     ] {
