@@ -40,7 +40,7 @@ use crate::git::{Git, DEFAULT_TIMEOUT};
 use crate::model::{Category, Cleanup, Finding, Report, Skipped, StaleMetadata, Status, Tier};
 use crate::progress::{Phase, Progress};
 use crate::size::{Sizer, Split};
-use crate::walk::WalkStats;
+use crate::walk::{self, WalkStats};
 
 pub use crate::sessions::{LiveSession, LiveSessions};
 pub use classify::{classify, commit_safety_only, Facts, MERGED_MIN_IDLE_DAYS, ORPHAN_REASON};
@@ -308,6 +308,7 @@ impl WorktreeScan {
                 permission_denied: self.stats.permission_denied,
                 other_errors: self.stats.other_errors,
                 missing_roots: self.missing_roots.clone(),
+                app_data: Vec::new(),
             },
         )
     }
@@ -319,8 +320,13 @@ pub(crate) fn resolve_roots(roots: &[PathBuf]) -> (Vec<PathBuf>, Vec<PathBuf>, V
     let mut ok = Vec::new();
     let mut missing = Vec::new();
     for r in roots {
+        // Checked before resolving it too, which would already stat the folder.
+        if std::path::absolute(r).is_ok_and(|a| walk::in_skipped_app_data(&a)) {
+            missing.push(r.clone());
+            continue;
+        }
         match r.canonicalize() {
-            Ok(c) if c.is_dir() => {
+            Ok(c) if !walk::in_skipped_app_data(&c) && c.is_dir() => {
                 if !ok.contains(&c) {
                     ok.push(c)
                 }

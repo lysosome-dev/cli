@@ -7,6 +7,17 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **`LYSOSOME_SKIP_APP_DATA=1` keeps scans out of other apps' data on macOS.**
+  Nothing under `~/Library/Containers` or `~/Library/Group Containers` is
+  read, listed or even checked for existence, so macOS doesn't ask whether
+  lysosome "would like to access data from other apps". For agents and scripts,
+  where macOS can ask again on every run. Docker Desktop's and OrbStack's disk
+  images and sandboxed apps' caches are then not reported; `docker system df`
+  items still are. Scans say what was left out (`skipped.app_data` in
+  `--json`). Nothing changes when it isn't set.
+
 ### Changed
 
 - **Cleaning chosen items no longer re-checks every project.** When every
@@ -16,6 +27,25 @@ All notable changes to this project are documented here. The format follows
   scanned as before. The checks right before removal are unchanged. Such a run
   doesn't know what else is held back: `excluded` is then all zeros with
   `"not_counted": true`. Set `LYSOSOME_FULL_SCAN=1` to always scan everything.
+- `lysosome-core`: `model::Skipped` has a new public field, `app_data`.
+
+### Fixed
+
+- `clean --empty-own-trash` no longer takes something you trashed later under
+  the same name for its own: an item that arrived after lysosome's log entry is
+  refused.
+- The Claude Code plugin's `auto_tidy` leaves the build output of dirty and
+  locked worktrees alone, as documented.
+- `clean --plan-token` on a terminal prints the token instead of asking to
+  clean.
+- The `clean` command `scan` suggests repeats `--skip` and `--depth`.
+- When an MCP client disconnects during a confirmed clean, the item in
+  progress finishes and is logged; the remaining ones are not started.
+- When a nested worktree is refused after others were removed, the result and
+  the action log say which went and where their rescued files are.
+- Docker Desktop's disk image is no longer reported smaller by what another
+  engine (OrbStack, Colima, a remote host) uses.
+- `DO_NOT_TRACK` and `LYSOSOME_TELEMETRY` accept any letter case.
 
 ## [0.6.0] - 2026-12-25
 

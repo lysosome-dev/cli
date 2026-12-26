@@ -215,6 +215,9 @@ pub fn render(
         p.dim("Nothing was changed. Drop --summary for every item and reason.")
     )
     .ok();
+    if let Some(l) = crate::ui::app_data_line(paths) {
+        writeln!(o, "  {}", p.dim(l)).ok();
+    }
     o
 }
 

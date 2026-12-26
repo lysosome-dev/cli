@@ -203,9 +203,14 @@ pub struct Skipped {
     pub permission_denied: u64,
     /// Folders skipped for any other I/O error.
     pub other_errors: u64,
-    /// Requested scan roots that don't exist or aren't folders.
+    /// Requested scan roots that don't exist, aren't folders or are in
+    /// `app_data`.
     #[serde(with = "lossy_paths")]
     pub missing_roots: Vec<PathBuf>,
+    /// Other apps' data folders left out on request (see
+    /// [`crate::walk::skip_app_data`]); filled in by [`Report::new`].
+    #[serde(default, with = "lossy_paths", skip_serializing_if = "Vec::is_empty")]
+    pub app_data: Vec<PathBuf>,
 }
 
 /// Aggregates over findings.
@@ -265,8 +270,9 @@ impl Report {
         dormant_after_days: u64,
         findings: Vec<Finding>,
         stale_metadata: Vec<StaleMetadata>,
-        skipped: Skipped,
+        mut skipped: Skipped,
     ) -> Self {
+        skipped.app_data = crate::walk::skipped_app_data();
         Report {
             schema_version: SCHEMA_VERSION,
             tool_version: TOOL_VERSION.to_string(),

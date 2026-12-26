@@ -227,6 +227,18 @@ impl PathShortener {
     }
 }
 
+/// The footer line naming other apps' folders this run left out, if any.
+pub fn app_data_line(paths: &PathShortener) -> Option<String> {
+    let left_out = lysosome_core::walk::skipped_app_data();
+    (!left_out.is_empty()).then(|| {
+        let names: Vec<_> = left_out.iter().map(|d| paths.short(d)).collect();
+        format!(
+            "Not looked at (LYSOSOME_SKIP_APP_DATA is set): {}",
+            names.join(", ")
+        )
+    })
+}
+
 /// Truncate to `max` chars, ending with `…` when cut.
 pub fn truncate(s: &str, max: usize) -> String {
     if s.chars().count() <= max {

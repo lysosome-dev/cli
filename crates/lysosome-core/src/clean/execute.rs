@@ -762,12 +762,37 @@ impl<'a> Executor<'a> {
         let mut trashed_bytes = 0u64;
         let mut trashed = Vec::new();
         let mut done = Vec::new();
+        // Something already went: say what, and where rescued files are.
+        let partial = |why: String, freed, trashed_bytes, trashed, done: &[String]| {
+            let why = why.trim_start_matches("kept the worktree: ");
+            let mut f = ItemResult::fail(
+                Some("git worktree remove".into()),
+                format!(
+                    "kept the worktree: {why} (already removed: {})",
+                    done.join(", ")
+                ),
+            );
+            f.freed_bytes = freed;
+            f.trashed_bytes = trashed_bytes;
+            f.with_trashed(trashed)
+        };
         for n in nested {
             // Already gone with a deeper one's removal? Nothing to do.
             if fs::symlink_metadata(&n.path).is_err() {
                 continue;
             }
-            let r = self.remove_worktree(ctx, &n.main_repo, &n.path, 0, permanent)?;
+            let r = match self.remove_worktree(ctx, &n.main_repo, &n.path, 0, permanent) {
+                Ok(r) => r,
+                Err(e) if done.is_empty() => return Err(e),
+                Err(e) => {
+                    let why = format!(
+                        "nested worktree {}: {}",
+                        rel(&n.path),
+                        e.trim_start_matches("kept the worktree: ")
+                    );
+                    return Ok(partial(why, freed, trashed_bytes, trashed, &done));
+                }
+            };
             freed += r.freed_bytes;
             trashed_bytes += r.trashed_bytes;
             trashed.extend(r.trashed);
@@ -791,7 +816,11 @@ impl<'a> Executor<'a> {
             }
             done.push(rel(&n.path));
         }
-        let mut r = self.remove_worktree(ctx, main_repo, path, 0, permanent)?;
+        let mut r = match self.remove_worktree(ctx, main_repo, path, 0, permanent) {
+            Ok(r) => r,
+            Err(e) if done.is_empty() => return Err(e),
+            Err(e) => return Ok(partial(e, freed, trashed_bytes, trashed, &done)),
+        };
         r.freed_bytes += freed;
         r.trashed_bytes += trashed_bytes;
         trashed.append(&mut r.trashed);

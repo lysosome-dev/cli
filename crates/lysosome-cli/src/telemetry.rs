@@ -144,8 +144,9 @@ pub enum State {
 
 /// Whether events may be sent, and why. Every "off" switch beats every "on".
 fn decide(offline: bool, env: impl Fn(&str) -> Option<String>, s: &Settings) -> State {
-    let truthy = |v: &str| matches!(v.trim(), "1" | "true" | "yes" | "on");
-    let falsy = |v: &str| matches!(v.trim(), "0" | "false" | "no" | "off");
+    let is = |v: &str, words: [&str; 4]| words.iter().any(|w| v.trim().eq_ignore_ascii_case(w));
+    let truthy = |v: &str| is(v, ["1", "true", "yes", "on"]);
+    let falsy = |v: &str| is(v, ["0", "false", "no", "off"]);
     let tel = env("LYSOSOME_TELEMETRY");
     if offline {
         return State::Off("--offline");
@@ -451,6 +452,9 @@ mod tests {
         for (offline, vars) in [
             (true, &[("LYSOSOME_TELEMETRY", "1")][..]),
             (false, &[("LYSOSOME_TELEMETRY", "0")][..]),
+            (false, &[("LYSOSOME_TELEMETRY", "OFF")][..]),
+            (false, &[("LYSOSOME_TELEMETRY", "False")][..]),
+            (false, &[("DO_NOT_TRACK", "TRUE")][..]),
             (
                 false,
                 &[("DO_NOT_TRACK", "1"), ("LYSOSOME_TELEMETRY", "1")][..],

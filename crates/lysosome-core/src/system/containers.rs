@@ -7,7 +7,9 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use super::{finish, parse_human_bytes, parse_timestamp, real_dir, Item, SystemEnv};
+use super::{
+    finish, lstat, parse_human_bytes, parse_timestamp, read_text, real_dir, Item, SystemEnv,
+};
 use crate::detector::ScanContext;
 use crate::model::{Category, Finding, Tier};
 
@@ -239,7 +241,7 @@ pub(super) fn docker_items(v: &Value) -> Vec<Item> {
 /// volumes and build cache live inside it, and space they free comes back
 /// only once Docker Desktop trims the file (it does after a prune, or on
 /// restart). Reported as `REVIEW` with no cleanup (lysosome never touches
-/// it). When the daemon answers, `size_bytes` is only the part *beyond* what
+/// it). When Docker Desktop's daemon answers, `size_bytes` is only the part *beyond* what
 /// Docker reports using (the rest is listed by the `docker` detector), so
 /// nothing is counted twice.
 fn docker_disk(env: &SystemEnv, ctx: &ScanContext<'_>) -> Vec<Finding> {
@@ -247,14 +249,17 @@ fn docker_disk(env: &SystemEnv, ctx: &ScanContext<'_>) -> Vec<Finding> {
         return Vec::new();
     };
     let tools = env.tools(&ctx.home);
-    let daemon_up = tools
+    // `docker` talks to whatever DOCKER_HOST or the current context names.
+    // Another engine's usage (OrbStack, Colima, a remote host) says nothing
+    // about this file.
+    let desktop_up = tools
         .output_with_timeout(
             "docker",
-            ["version", "--format", "{{.Server.Version}}"],
+            ["info", "--format", "{{.OperatingSystem}}"],
             env.probe_timeout,
         )
-        .is_some_and(|v| !v.is_empty());
-    let used = if daemon_up {
+        .is_some_and(|os| os.trim() == "Docker Desktop");
+    let used = if desktop_up {
         tools
             .output_with_timeout("docker", ["system", "df", "--format", "json"], DF_TIMEOUT)
             .and_then(|out| docker_df_used(&out))
@@ -270,7 +275,7 @@ fn docker_raw_path(home: &Path) -> Option<PathBuf> {
     let group = home.join("Library/Group Containers/group.com.docker");
     let configured = ["settings-store.json", "settings.json"]
         .iter()
-        .filter_map(|f| std::fs::read_to_string(group.join(f)).ok())
+        .filter_map(|f| read_text(&group.join(f)))
         .filter_map(|s| serde_json::from_str::<Value>(&s).ok())
         .find_map(|v| {
             v.get("DataFolder")
@@ -286,7 +291,7 @@ fn docker_raw_path(home: &Path) -> Option<PathBuf> {
             home.join(".docker/desktop/vms/0/data"),
         ])
         .map(|d| d.join("Docker.raw"))
-        .find(|p| std::fs::symlink_metadata(p).is_ok_and(|m| m.is_file()))
+        .find(|p| lstat(p).is_some_and(|m| m.is_file()))
 }
 
 /// Bytes Docker says it uses: the sum of `Size` over `docker system df
@@ -310,7 +315,7 @@ fn docker_disk_item(raw: &Path, used: Option<u64>) -> Item {
         ),
         None => (
             allocated,
-            "Docker Desktop's disk image (images, containers, volumes, build cache); start Docker to see what's inside, or use Troubleshoot > Clean / Purge data in Docker Desktop",
+            "Docker Desktop's disk image (images, containers, volumes, build cache); start Docker Desktop to see what's inside, or use Troubleshoot > Clean / Purge data in Docker Desktop",
         ),
     };
     let mut item = Item::new(
@@ -503,6 +508,31 @@ mod tests {
         assert_eq!(f[0].details["docker_used_bytes"], 1_500_000);
         let f = finish(vec![docker_disk_item(&raw, None)]);
         assert_eq!(f[0].size_bytes, image, "daemon down: the whole image");
+    }
+
+    #[test]
+    fn docker_disk_ignores_what_another_engine_uses() {
+        use std::os::unix::fs::PermissionsExt;
+        let t = tempfile::tempdir().unwrap();
+        let h = t.path();
+        let raw = h.join(".docker/desktop/vms/0/data/Docker.raw");
+        testutil::write(&raw, 3_000_000);
+        let bin = h.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let env = SystemEnv::isolated([("PATH", bin.to_str().unwrap())]);
+        let size_with = |engine: &str| {
+            let docker = bin.join("docker");
+            let script = format!(
+                "#!/bin/sh\ncase \"$1\" in\ninfo) echo '{engine}' ;;\nversion) echo 27.0 ;;\n\
+                 system) echo '{{\"Type\":\"Images\",\"Size\":\"1MB\"}}' ;;\nesac\n"
+            );
+            std::fs::write(&docker, script).unwrap();
+            std::fs::set_permissions(&docker, std::fs::Permissions::from_mode(0o755)).unwrap();
+            docker_disk(&env, &testutil::ctx(h))[0].size_bytes
+        };
+        let image = crate::size::allocated_size(&raw);
+        assert_eq!(size_with("Docker Desktop"), image - 1_000_000);
+        assert_eq!(size_with("OrbStack"), image);
     }
 
     #[test]

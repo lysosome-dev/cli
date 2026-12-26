@@ -50,6 +50,7 @@ pub struct McpArgs {
 pub fn serve(args: &McpArgs) -> ExitCode {
     telemetry::start(args.offline);
     let code = serve_stdio();
+    finish_job();
     telemetry::finish();
     code
 }
@@ -486,6 +487,25 @@ fn start_clean(argv: Vec<OsString>) -> Value {
         });
     }
     wait_job(None, false)
+}
+
+/// The client is gone: let a clean that is still running finish and log its
+/// current item, and skip the rest.
+fn finish_job() {
+    let Some(job) = job_slot().take() else {
+        return;
+    };
+    if job.result.is_some() {
+        return;
+    }
+    loop {
+        // Asked again each time: a clean clears the flag when it starts acting.
+        clean::request_stop();
+        match job.rx.recv_timeout(Duration::from_millis(100)) {
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            _ => return,
+        }
+    }
 }
 
 /// Wait for the running clean (`id`, if given, must be it).
