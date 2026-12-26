@@ -284,6 +284,45 @@ fn anything_but_exact_ids_scans_everything() {
     }
 }
 
+/// Ids carry the real path. One spelled through a symlink (`/var` for
+/// `/private/var` on macOS, a linked code folder) is no item's id: the full
+/// scan answers, as it always did. A linked root with real ids is fine.
+#[test]
+fn ids_through_a_symlink_get_the_full_scan() {
+    let fx = Fixture::new("make_projects.sh");
+    std::os::unix::fs::symlink(fx.p("code"), fx.p("link")).unwrap();
+    for rel in ["old-rust/target", "mono-old-wt"] {
+        let real = fx.id(&format!("code/{rel}"));
+        let linked = fx.id(&format!("link/{rel}"));
+        let mut ids = vec![vec![linked.clone()], vec![real.clone(), linked.clone()]];
+        ids.push(vec![format!("{real}/")]);
+        ids.push(vec![real.replace("/code/", "/code/../code/")]);
+        for ids in ids {
+            for exact in [&["--no-gh"][..], &["--no-gh", "--only-exact"]] {
+                let (d, narrowed) = fx.same_plan(&ids, exact);
+                assert!(!narrowed, "{ids:?}: {d:#}");
+                if exact.len() == 2 {
+                    assert_eq!(d["error"]["code"], "not_planned", "{d:#}");
+                }
+            }
+        }
+        // The same project through a linked root.
+        let run = |full: bool| {
+            let mut cmd = fx.cmd(full);
+            cmd.arg("clean").arg(fx.p("link"));
+            cmd.args(["--no-gh", "--json", "--only", &real]);
+            doc(&cmd.output().unwrap())
+        };
+        let ((want, _), (got, narrowed)) = (run(true), run(false));
+        assert_eq!(want, got);
+        assert!(narrowed && got["items"][0]["id"] == *real, "{got:#}");
+        // Nothing goes by the linked name, even when confirmed.
+        let args = ["--no-gh", "--json", "--yes", "--only-exact", "--only"];
+        fx.clean(false, &[&args[..], &[&linked]].concat());
+        assert!(fx.p("code").join(rel).is_dir());
+    }
+}
+
 #[test]
 fn caches_and_exact_ids_together_are_both_planned() {
     let fx = Fixture::new("make_projects.sh");
