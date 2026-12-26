@@ -41,6 +41,7 @@ Versions: CLI 0.7.0 (MIT, Rust, macOS and Linux). Desktop app 1.0.1 (macOS on Ap
 - shipped: `lysosome clean` is a dry run until you pass `--yes` or answer a `[y/N]` prompt.
 - shipped: `clean -i` opens a checklist grouped by category. REVIEW items are greyed out with their reason and can't be ticked.
 - shipped: Choose what to clean by group (`--worktrees`, `--artifacts`, `--caches`), by tier (`--tier regenerable|regenerable_expensive`), by age (`--older-than 90d`), and with `--only` (ids, kinds, names or paths, exactly or as globs). REVIEW items are never cleaned.
+- unreleased: Cleaning worktrees or build folders by their exact ids checks only those items (and worktrees inside or around them), not every project; items that need `gh`'s answer still get the full scan. The other held-back items are then not counted, and the output says so (`excluded.not_counted` in JSON).
 - shipped: `--plan-token` saves a dry run's exact items. `clean --plan <TOKEN> --yes` cleans exactly that plan within the hour.
 - shipped: `--strip-artifacts` frees build output inside worktrees and keeps the worktrees. It also works in REVIEW worktrees, and in ACTIVE ones that have been idle a day with no agent session running.
 - shipped: Every item is re-checked right before it is touched. Anything that changed is skipped and the reason is shown. Squash-merged worktrees are checked with `gh` again.

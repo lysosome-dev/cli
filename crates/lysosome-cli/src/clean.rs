@@ -11,11 +11,12 @@ use std::io::{BufRead, IsTerminal, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::SystemTime;
 
 use anyhow::Result;
 use clap::{Args, ValueEnum};
 use lysosome_core::clean::{
-    self, ActionKind, ActionLog, DirTrash, Executor, ItemResult, Outcome, Plan, PlanItem,
+    self, ActionKind, ActionLog, DirTrash, Excluded, Executor, ItemResult, Outcome, Plan, PlanItem,
     PlanOptions, Reclaim, Scope, Selection, SystemTrash, Trasher,
 };
 use lysosome_core::detector::{Detector, ScanContext};
@@ -207,6 +208,12 @@ fn selection(args: &CleanArgs) -> Selection {
     }
 }
 
+/// `LYSOSOME_FULL_SCAN=1`: scan everything even when only exact ids were
+/// asked for (support and tests; the answer is the same, only slower).
+fn full_scan_forced() -> bool {
+    std::env::var_os("LYSOSOME_FULL_SCAN").is_some_and(|v| v == "1")
+}
+
 pub fn run(args: &CleanArgs, global: &GlobalArgs) -> Result<CleanOutput> {
     if args.empty_own_trash {
         return empty_own_trash(args, global);
@@ -241,17 +248,6 @@ pub fn run(args: &CleanArgs, global: &GlobalArgs) -> Result<CleanOutput> {
     } else {
         Vec::new()
     };
-    let mut dets: Vec<Box<dyn Detector>> = Vec::new();
-    if project_scopes {
-        dets.extend(
-            detectors::project_detectors()
-                .into_iter()
-                .filter(|d| sel.scopes.contains(&Scope::of(d.category()))),
-        );
-    }
-    if sel.scopes.contains(&Scope::Caches) {
-        dets.extend(system::detectors());
-    }
     let spinner = Reporter::new(
         global.progress,
         roots
@@ -265,15 +261,97 @@ pub fn run(args: &CleanArgs, global: &GlobalArgs) -> Result<CleanOutput> {
             s.set_message("Checking caches, AI models, Docker, Xcode and editors");
         }
     }
-    let mut ctx = ScanContext::new(roots, home.clone());
-    ctx.dormant_after_days = args.days;
-    ctx.max_depth = args.depth;
-    ctx.github = args.net.github();
-    ctx.progress = match &spinner {
-        Some(s) => s,
-        None => &NoProgress,
+    let now = SystemTime::now();
+    // `only`: look at just these worktrees and build folders.
+    let scan_for = |only: Option<Vec<PathBuf>>| {
+        let mut dets: Vec<Box<dyn Detector>> = Vec::new();
+        if project_scopes {
+            dets.extend(
+                detectors::project_detectors()
+                    .into_iter()
+                    .filter(|d| sel.scopes.contains(&Scope::of(d.category()))),
+            );
+        }
+        if sel.scopes.contains(&Scope::Caches) && only.is_none() {
+            dets.extend(system::detectors());
+        }
+        let mut ctx = ScanContext::new(roots.clone(), home.clone());
+        ctx.dormant_after_days = args.days;
+        ctx.max_depth = args.depth;
+        ctx.now = now;
+        ctx.github = args.net.github();
+        ctx.only_paths = only;
+        ctx.progress = match &spinner {
+            Some(s) => s,
+            None => &NoProgress,
+        };
+        detectors::run(&dets, &ctx)
     };
-    let mut scan = detectors::run(&dets, &ctx);
+    // Interactive mode lists costly items too (unticked), so they can be
+    // opted into without re-running with --tier.
+    let widened;
+    let plan_sel = if args.interactive {
+        let mut s = sel.clone();
+        s.tiers.insert(Tier::RegenerableExpensive);
+        widened = s;
+        &widened
+    } else {
+        &sel
+    };
+    let plan_for = |scan: &detectors::ScanRun| {
+        clean::plan(
+            &scan.report.findings,
+            plan_sel,
+            PlanOptions {
+                permanent: args.permanent,
+                now: Some(now),
+                // Resolved after picking (Plan::subset).
+                keep_nested: args.interactive,
+            },
+        )
+    };
+    // Exact ids of worktrees and build folders: look at only those. Anything
+    // short of a complete plan for them is answered by the full scan instead.
+    let narrow = (project_scopes && !args.interactive && !full_scan_forced())
+        .then(|| clean::chosen_paths(&sel))
+        .flatten()
+        .and_then(|only| {
+            let scan = scan_for(Some(only));
+            let plan = plan_for(&scan);
+            let projects = scan.projects.as_ref();
+            let incomplete = [
+                (
+                    "a detector failed",
+                    scan.runs.iter().any(|r| r.error.is_some()),
+                ),
+                (
+                    "shared sizes",
+                    projects.is_none_or(|p| p.sizes_need_full_scan),
+                ),
+                (
+                    "needs gh",
+                    projects.is_none_or(|p| p.worktrees.stats.github_needs_full_scan),
+                ),
+                // Every check on the chosen items must have got an answer.
+                (
+                    "git failed",
+                    projects.is_none_or(|p| p.stats.git_failures > 0),
+                ),
+                ("not all planned", !clean::plans_every_id(&plan, &sel)),
+            ];
+            let why = incomplete.iter().find(|(_, is)| *is);
+            if let Some((why, _)) = why {
+                crate::debug::log(&format!("chosen items: {why}, scanning everything"));
+            }
+            let complete = why.is_none();
+            complete.then_some((scan, plan))
+        });
+    let narrowed = narrow.is_some();
+    let (mut scan, mut plan) = narrow.unwrap_or_else(|| {
+        let scan = scan_for(None);
+        let plan = plan_for(&scan);
+        (scan, plan)
+    });
     if let Some(s) = &spinner {
         s.clear();
     }
@@ -309,27 +387,6 @@ pub fn run(args: &CleanArgs, global: &GlobalArgs) -> Result<CleanOutput> {
     }
 
     // --- plan ---------------------------------------------------------------
-    // Interactive mode lists costly items too (unticked), so they can be
-    // opted into without re-running with --tier.
-    let widened;
-    let plan_sel = if args.interactive {
-        let mut s = sel.clone();
-        s.tiers.insert(Tier::RegenerableExpensive);
-        widened = s;
-        &widened
-    } else {
-        &sel
-    };
-    let mut plan = clean::plan(
-        &scan.report.findings,
-        plan_sel,
-        PlanOptions {
-            permanent: args.permanent,
-            now: Some(ctx.now),
-            // Resolved after picking (Plan::subset).
-            keep_nested: args.interactive,
-        },
-    );
     if args.only_exact {
         // Every listed id must be in this plan: a confirmed clean that finds
         // less than it was told about stops instead of half-succeeding.
@@ -359,6 +416,13 @@ pub fn run(args: &CleanArgs, global: &GlobalArgs) -> Result<CleanOutput> {
             .collect();
         plan = plan.subset(&picked, &sel.tiers);
     }
+    if narrowed {
+        // Nothing else was looked at: say so rather than count part of it.
+        plan.excluded = Excluded {
+            not_counted: true,
+            ..Excluded::default()
+        };
+    }
     // Some cleanups free only part of their folder (pnpm, conda, Homebrew):
     // ask those tools' dry runs what they would free.
     if plan.items.iter().any(|i| i.action == ActionKind::Command) {
@@ -385,7 +449,7 @@ pub fn run(args: &CleanArgs, global: &GlobalArgs) -> Result<CleanOutput> {
     };
 
     if args.interactive {
-        let held = clean::held_for_review(&scan.report.findings, &sel, ctx.now);
+        let held = clean::held_for_review(&scan.report.findings, &sel, now);
         if plan.items.is_empty() {
             // Nothing to pick: say so, and show why REVIEW items are kept.
             let mut text = render_plan(&plan, args, &sel, &p, &shortener, false);
@@ -441,7 +505,7 @@ pub fn run(args: &CleanArgs, global: &GlobalArgs) -> Result<CleanOutput> {
             let saved = plans::SavedPlan {
                 token: String::new(),
                 created: 0,
-                roots: ctx.roots.clone(),
+                roots: roots.clone(),
                 days: args.days,
                 depth: args.depth,
                 regenerable_expensive: args.tier == TierArg::RegenerableExpensive,
@@ -1178,6 +1242,9 @@ fn render_plan(
 fn held_back(o: &mut String, plan: &Plan, args: &CleanArgs, sel: &Selection, p: &Painter) {
     let ex = &plan.excluded;
     let mut bits = Vec::new();
+    if ex.not_counted {
+        bits.push("not counted (only the chosen items were checked)".to_string());
+    }
     if ex.tier.items > 0 {
         let hint = if args.tier == TierArg::Regenerable {
             " (add --tier regenerable_expensive)"

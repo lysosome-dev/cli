@@ -66,6 +66,7 @@ pub struct Git {
     envs: Vec<(OsString, OsString)>,
     pool: rayon::ThreadPool,
     calls: AtomicU64,
+    failures: AtomicU64,
 }
 
 impl Git {
@@ -88,6 +89,7 @@ impl Git {
             timeout,
             pool,
             calls: AtomicU64::new(0),
+            failures: AtomicU64::new(0),
             envs: Vec::new(),
         })
     }
@@ -108,6 +110,12 @@ impl Git {
         self.calls.load(Ordering::Relaxed)
     }
 
+    /// Calls that gave no answer: git reported an error, was killed at the
+    /// timeout or never started. (Exit status 1 is how git says "no".)
+    pub fn failures(&self) -> u64 {
+        self.failures.load(Ordering::Relaxed)
+    }
+
     /// `git --no-optional-locks -C <dir> <args...>`.
     pub fn run<I, S>(&self, dir: &Path, args: I) -> GitOutput
     where
@@ -119,6 +127,18 @@ impl Git {
 
     /// Like [`Git::run`], feeding `input` on stdin.
     pub fn run_with_input<I, S>(&self, dir: &Path, args: I, input: Option<&[u8]>) -> GitOutput
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<OsStr>,
+    {
+        let out = self.spawn(dir, args, input);
+        if !matches!(out.code, Some(0 | 1)) {
+            self.failures.fetch_add(1, Ordering::Relaxed);
+        }
+        out
+    }
+
+    fn spawn<I, S>(&self, dir: &Path, args: I, input: Option<&[u8]>) -> GitOutput
     where
         I: IntoIterator<Item = S>,
         S: AsRef<OsStr>,
@@ -228,6 +248,9 @@ mod tests {
         let out = git.run(t.path(), ["--version"]);
         assert!(out.success);
         assert!(out.text().starts_with("git version"));
-        assert_eq!(git.calls(), 2);
+        assert_eq!((git.calls(), git.failures()), (2, 1));
+        let slow = Git::new(Duration::ZERO, Some(1)).unwrap();
+        assert!(slow.run(t.path(), ["--version"]).timed_out);
+        assert_eq!(slow.failures(), 1);
     }
 }
