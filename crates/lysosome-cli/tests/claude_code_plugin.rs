@@ -217,6 +217,31 @@ fn strip_merged_frees_build_output_and_keeps_the_worktree() {
 }
 
 #[test]
+fn review_worktrees_keep_their_build_output() {
+    if python().is_none() {
+        return;
+    }
+    let fx = Fx::new();
+    let exclude = fx.p("code/app/.git/info/exclude");
+    fs::create_dir_all(exclude.parent().unwrap()).unwrap();
+    fs::write(exclude, "node_modules/\n").unwrap();
+    for wt in ["code/app-dirty", "code/app-locked"] {
+        let modules = fx.p(wt).join("node_modules");
+        fs::create_dir_all(&modules).unwrap();
+        fs::write(modules.join("x.js"), vec![1u8; 50_000]).unwrap();
+        for mode in ["strip-merged", "remove-merged"] {
+            fx.end(mode, "other", &fx.p(wt));
+            let last = fx.recorded().pop().unwrap();
+            assert_eq!(last["status"], "REVIEW", "{last:#}");
+            assert_eq!(last["merged"], true, "{last:#}");
+            assert!(last["artifact_bytes"].as_u64().unwrap() > 0, "{last:#}");
+            assert!(last["action"].is_null(), "{last:#}");
+            assert!(modules.is_dir(), "{wt} left alone with {mode}");
+        }
+    }
+}
+
+#[test]
 fn remove_merged_removes_only_finished_worktrees_and_only_when_the_session_ended() {
     if python().is_none() {
         return;

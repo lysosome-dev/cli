@@ -253,8 +253,10 @@ def worker(top, session_id, reason, pid):
     }
     mode = os.environ.get("CLAUDE_PLUGIN_OPTION_AUTO_TIDY", "off")
     # Only finished tasks (merged), only when the session really ended, and
-    # never REVIEW: `lysosome clean` re-checks all of it before acting.
-    act = mode in ("strip-merged", "remove-merged") and reason in ENDED and entry["merged"]
+    # never REVIEW: a branch with no commits of its own counts as merged even
+    # when the worktree is dirty or locked, and --strip-artifacts allows that.
+    act = (mode in ("strip-merged", "remove-merged") and reason in ENDED
+           and entry["merged"] and f["status"] != "REVIEW")
     if act:
         # Never pull a folder out from under a shell, another session or a
         # running dev server.

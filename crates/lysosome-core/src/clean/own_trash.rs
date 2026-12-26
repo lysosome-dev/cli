@@ -5,13 +5,16 @@
 //! entries). An entry is only deleted when it is still where lysosome put
 //! it: a direct child of a Trash folder, not a symlink, and still named
 //! after the folder it was (macOS and the freedesktop trash add a suffix on
-//! name clashes). Anything the user already emptied or put back is "gone";
-//! anything that doesn't look like ours is refused. Other items in the
+//! name clashes), and was in the Trash when the log entry was written: what the
+//! user trashed later, under a name that had become free again, isn't ours.
+//! Anything the user already emptied or put back is "gone"; anything that
+//! doesn't look like ours is refused. Other items in the
 //! Trash are never listed or touched.
 
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::BufRead;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 
 use serde::Serialize;
@@ -126,6 +129,14 @@ pub fn own_trash_entries(
         if v["outcome"] != "done" {
             continue;
         }
+        // Emptied by an earlier run: whatever is there now isn't ours, until
+        // a later entry says lysosome put something there again.
+        if v["action"] == "empty_trash" {
+            if let Some(loc) = v["target"].as_str() {
+                seen.remove(Path::new(loc));
+            }
+            continue;
+        }
         let ts = v["ts"].as_str().map(str::to_string);
         for t in v["trashed"].as_array().into_iter().flatten() {
             let (Some(orig), Some(loc)) = (t["original"].as_str(), t["location"].as_str()) else {
@@ -175,6 +186,20 @@ fn check(
     if !named_after {
         return refuse(e, "its name no longer matches the folder lysosome trashed");
     }
+    // The entry is logged right after the move, in whole seconds.
+    let logged = e
+        .trashed_at
+        .as_deref()
+        .and_then(|t| crate::rfc3339::parse(t).ok())
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .and_then(|d| i64::try_from(d.as_secs()).ok());
+    let arrived = added_time(&e.location).unwrap_or_else(|| m.ctime());
+    if !logged.is_some_and(|t| arrived <= t) {
+        return refuse(
+            e,
+            "it arrived in the Trash after lysosome trashed its item, so it may not be ours",
+        );
+    }
     e.size_bytes = if m.is_dir() {
         recheck::measure_dir(&e.location).map_or(0, |(s, _)| s)
     } else {
@@ -182,6 +207,46 @@ fn check(
     };
     e.state = OwnTrashState::Ready;
     e
+}
+
+/// When `path` was moved into the folder it is in (Finder's "Date Added", unix
+/// seconds). Not ctime where this exists: macOS updates the ctime of things in
+/// the Trash by itself, e.g. to tag them with an attribute.
+#[cfg(target_os = "macos")]
+fn added_time(path: &Path) -> Option<i64> {
+    use std::os::unix::ffi::OsStrExt;
+    #[repr(C, packed(4))]
+    struct Reply {
+        length: u32,
+        added: libc::timespec,
+    }
+    let path = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
+    // SAFETY: both are plain C structs, for which all zeroes is valid.
+    let (mut attrs, mut reply): (libc::attrlist, Reply) =
+        unsafe { (std::mem::zeroed(), std::mem::zeroed()) };
+    attrs.bitmapcount = libc::ATTR_BIT_MAP_COUNT;
+    attrs.commonattr = libc::ATTR_CMN_ADDEDTIME;
+    // SAFETY: valid pointers for the call, and the kernel writes at most the
+    // size given.
+    let rc = unsafe {
+        libc::getattrlist(
+            path.as_ptr(),
+            std::ptr::from_mut(&mut attrs).cast(),
+            std::ptr::from_mut(&mut reply).cast(),
+            std::mem::size_of::<Reply>(),
+            libc::FSOPT_NOFOLLOW,
+        )
+    };
+    // A file system that doesn't keep it returns a shorter reply or zero.
+    let (length, added) = (reply.length, reply.added);
+    (rc == 0 && length as usize == std::mem::size_of::<Reply>() && added.tv_sec > 0)
+        .then_some(added.tv_sec)
+}
+
+/// Elsewhere a move sets the ctime, which is what the caller falls back to.
+#[cfg(not(target_os = "macos"))]
+fn added_time(_: &Path) -> Option<i64> {
+    None
 }
 
 /// Permanently delete every `ready` entry (re-checked first). Returns, per
@@ -197,7 +262,12 @@ pub fn empty_own_trash(
             if e.state != OwnTrashState::Ready {
                 return Err("not deleted".into());
             }
-            let now = check(e.original.clone(), e.location.clone(), None, roots);
+            let now = check(
+                e.original.clone(),
+                e.location.clone(),
+                e.trashed_at.clone(),
+                roots,
+            );
             let r = match now.state {
                 OwnTrashState::Ready => delete_permanently(&e.location).map(|()| {
                     remove_trashinfo(&e.location);
@@ -367,6 +437,46 @@ mod tests {
         assert!(again.iter().all(|e| e.state != OwnTrashState::Ready));
         let text = fs::read_to_string(&log_path).unwrap();
         assert!(text.contains("\"action\":\"empty_trash\""), "{text}");
+    }
+
+    #[test]
+    fn a_later_item_under_the_same_name_is_not_ours() {
+        let tmp = tempfile::tempdir().unwrap();
+        let trash = tmp.path().join("trash");
+        let loc = trash.join("node_modules");
+        fs::create_dir_all(&loc).unwrap();
+        let log_path = log_with(
+            tmp.path(),
+            vec![Trashed {
+                original: "/p/node_modules".into(),
+                location: Some(loc.clone()),
+            }],
+        );
+        let roots = trash_roots(tmp.path(), None, Some(&trash));
+        let listed = own_trash_entries(&log_path, &roots).unwrap();
+        assert_eq!(listed[0].state, OwnTrashState::Ready);
+        // macOS touching the item's metadata later doesn't make it theirs.
+        #[cfg(target_os = "macos")]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::thread::sleep(std::time::Duration::from_millis(1100));
+            fs::set_permissions(&loc, fs::Permissions::from_mode(0o700)).unwrap();
+            let listed = own_trash_entries(&log_path, &roots).unwrap();
+            assert_eq!(listed[0].state, OwnTrashState::Ready, "{listed:?}");
+        }
+
+        // The user empties the Trash, then trashes another node_modules.
+        fs::remove_dir_all(&loc).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        let theirs = tmp.path().join("node_modules");
+        fs::create_dir_all(&theirs).unwrap();
+        fs::rename(&theirs, &loc).unwrap();
+        let now = own_trash_entries(&log_path, &roots).unwrap();
+        assert_eq!(now[0].state, OwnTrashState::Refused, "{now:?}");
+        // A list made before the swap is re-checked too.
+        let log = ActionLog::open(&log_path).unwrap();
+        assert!(empty_own_trash(&listed, &roots, &log)[0].is_err());
+        assert!(loc.exists(), "the user's folder is kept");
     }
 
     #[test]
