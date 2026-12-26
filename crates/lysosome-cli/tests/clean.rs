@@ -1686,6 +1686,45 @@ fn worktrees_with_a_running_agent_session_are_never_removed() {
 }
 
 #[test]
+fn a_refused_nested_worktree_still_reports_the_ones_already_removed() {
+    let fx = Fixture::new("make_workspace.sh");
+    let done = fx.p("code/ws/.claude/worktrees/done");
+    let second = done.join("cli2");
+    fs::write(fx.p("code/ws/.git/info/exclude"), "/cli2/\n").unwrap();
+    fs::write(fx.p("code/ws/cli/.git/info/exclude"), "/.env\n/private/\n").unwrap();
+    fx.git(
+        "code/ws/cli",
+        &["worktree", "add", "-b", "done2", &second.to_string_lossy()],
+    );
+    fs::write(done.join("cli/.env"), "SECRET=1\n").unwrap();
+    // A clone in an ignored folder: found only right before removing cli2.
+    fs::create_dir_all(second.join("private/clone/.git")).unwrap();
+
+    let out = fx
+        .cmd()
+        .args(["clean", &fx.s("code"), "--worktrees", "--days", "0"])
+        .args(["--yes", "--json"])
+        .output()
+        .unwrap();
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    validate(&doc);
+    let item = item_by_path(&doc, &done).unwrap_or_else(|| panic!("{doc:#}"));
+    assert!(!done.join("cli").exists(), "removed first: {item:#}");
+    assert!(second.is_dir());
+    let r = &item["result"];
+    assert_eq!(r["outcome"], "failed", "{item:#}");
+    assert!(
+        r["message"]
+            .as_str()
+            .unwrap()
+            .contains("already removed: cli"),
+        "{item:#}"
+    );
+    let env = done.join("cli/.env");
+    assert_eq!(r["trashed"][0]["original"], env.to_string_lossy().as_ref());
+}
+
+#[test]
 fn workspace_worktrees_go_with_their_nested_sub_repo_worktrees() {
     let fx = Fixture::new("make_workspace.sh");
     let done = fx.p("code/ws/.claude/worktrees/done");
@@ -1741,4 +1780,86 @@ fn workspace_worktrees_go_with_their_nested_sub_repo_worktrees() {
         fs::read_to_string(busy.join("cli/notes.txt")).unwrap(),
         "wip\n"
     );
+}
+
+/// The id of the one planned npm cache item.
+fn npm_id(fx: &Fixture) -> String {
+    let out = caches_cmd(fx)
+        .args(["clean", "--caches", "--only", "npm-cache", "--json"])
+        .output()
+        .unwrap();
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    doc["items"][0]["id"].as_str().unwrap().to_string()
+}
+
+#[test]
+fn an_mcp_client_that_leaves_does_not_cut_off_the_item_in_progress() {
+    use std::io::Write;
+    use std::time::{Duration, Instant};
+    let fx = Fixture::new("make_caches.sh");
+    let (started, finished) = (fx.p("npm-started"), fx.p("npm-finished"));
+    script(
+        &fx.p("bin/npm"),
+        &format!(
+            "#!/bin/sh\n: > '{}'\n/bin/sleep 2\n/bin/rm -rf '{}'\n: > '{}'\n",
+            started.display(),
+            fx.p("home/.npm/_cacache").display(),
+            finished.display()
+        ),
+    );
+    let id = npm_id(&fx);
+    let mut child = caches_cmd(&fx)
+        .env("LYSOSOME_MCP_WAIT_SECS", "0")
+        .arg("mcp")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let call = serde_json::json!({
+        "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": { "name": "clean", "arguments": { "caches": true, "only": [id], "confirm": true } }
+    });
+    writeln!(stdin, "{call}").unwrap();
+    let t = Instant::now();
+    while !started.exists() {
+        assert!(t.elapsed() < Duration::from_secs(60), "npm never ran");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    drop(stdin); // the client is gone while npm still runs
+    assert!(child.wait().unwrap().success());
+    assert!(finished.exists(), "npm was cut off");
+    let log = fx.log_lines_at(&fx.p("home"));
+    assert_eq!(log.last().unwrap()["outcome"], "done", "{log:#?}");
+}
+
+/// On a terminal too: a dry run that prints a token, never a question.
+#[test]
+fn plan_token_never_asks_on_a_terminal() {
+    use std::io::Write;
+    use std::os::fd::FromRawFd;
+    let fx = Fixture::new("make_caches.sh");
+    let (mut master, mut slave) = (0, 0);
+    // SAFETY: openpty fills in two descriptors we then own.
+    let (mut master, slave) = unsafe {
+        let null = std::ptr::null_mut();
+        assert_eq!(
+            libc::openpty(&mut master, &mut slave, null, null.cast(), null.cast()),
+            0
+        );
+        (fs::File::from_raw_fd(master), fs::File::from_raw_fd(slave))
+    };
+    // What the old question would have read.
+    master.write_all(b"n\n").unwrap();
+    let out = caches_cmd(&fx)
+        .args(["clean", "--caches", "--only", "npm-cache", "--plan-token"])
+        .args(["--progress", "off"])
+        .stdin(slave.try_clone().unwrap())
+        .stderr(slave)
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{text}");
+    assert!(text.contains("Plan token:"), "{text}");
+    assert!(fx.p("home/.npm/_cacache").exists());
 }

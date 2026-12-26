@@ -413,8 +413,9 @@ pub fn run(args: &CleanArgs, global: &GlobalArgs) -> Result<CleanOutput> {
     }
 
     // Ask before acting: always after picking with -i, otherwise on a
-    // terminal without --yes.
+    // terminal without --yes. --plan-token is a dry run: it never asks.
     let prompting = !plan.items.is_empty()
+        && !args.plan_token
         && (args.interactive
             || (!args.yes && !args.json && std::io::stdin().is_terminal() && ui::stderr_is_tty()));
     let mut execute = args.yes && !plan.items.is_empty();
@@ -863,6 +864,11 @@ fn empty_own_trash(args: &CleanArgs, global: &GlobalArgs) -> Result<CleanOutput>
 }
 
 static STOP: AtomicBool = AtomicBool::new(false);
+
+/// Stop the running cleanup after its current item, like Ctrl-C.
+pub(crate) fn request_stop() {
+    STOP.store(true, Ordering::SeqCst);
+}
 
 extern "C" fn on_sigint(_: libc::c_int) {
     if STOP.swap(true, Ordering::SeqCst) {

@@ -312,7 +312,12 @@ const THIS_MACHINE: &str = "this machine";
 
 /// `lysosome clean <flags>` with the scan's own roots and options, so the
 /// clean finds what this scan found.
-fn clean_command(flags: &str, args: &ScanArgs, paths: &PathShortener) -> String {
+fn clean_command(
+    flags: &str,
+    args: &ScanArgs,
+    skip: &[std::path::PathBuf],
+    paths: &PathShortener,
+) -> String {
     let mut cmd = format!("lysosome clean {flags}");
     for r in &args.roots {
         cmd.push(' ');
@@ -320,6 +325,12 @@ fn clean_command(flags: &str, args: &ScanArgs, paths: &PathShortener) -> String 
     }
     if args.days != lysosome_core::worktree::DEFAULT_DORMANT_DAYS {
         write!(cmd, " --days {}", args.days).ok();
+    }
+    if args.depth != lysosome_core::worktree::DEFAULT_MAX_DEPTH {
+        write!(cmd, " --depth {}", args.depth).ok();
+    }
+    for s in skip {
+        write!(cmd, " --skip {}", shell_word(&paths.short(s))).ok();
     }
     if args.net.no_gh {
         cmd.push_str(" --no-gh");
@@ -357,10 +368,12 @@ fn reclaim_line(
     if l.total() == 0 {
         return;
     }
-    let remove = clean_command("--worktrees", args, paths);
+    let skip = lysosome_core::walk::skip_paths();
+    let remove = clean_command("--worktrees", args, &skip, paths);
     let strip = clean_command(
         "--strip-artifacts --tier regenerable_expensive",
         args,
+        &skip,
         paths,
     );
     let lead = format!(
@@ -872,7 +885,12 @@ mod tests {
     fn clean_command_repeats_the_scans_roots_and_options() {
         let paths = PathShortener::new(Some("/h".into()));
         assert_eq!(
-            clean_command("--worktrees", &scan_args(&["lysosome", "scan"]), &paths),
+            clean_command(
+                "--worktrees",
+                &scan_args(&["lysosome", "scan"]),
+                &[],
+                &paths
+            ),
             "lysosome clean --worktrees"
         );
         let args = scan_args(&[
@@ -883,11 +901,14 @@ mod tests {
             "/tmp/it's",
             "--days",
             "7",
+            "--depth",
+            "12",
             "--no-gh",
         ]);
         assert_eq!(
-            clean_command("--worktrees", &args, &paths),
-            "lysosome clean --worktrees ~/code ~/'my code' '/tmp/it'\\''s' --days 7 --no-gh"
+            clean_command("--worktrees", &args, &["/h/code/keep me".into()], &paths),
+            "lysosome clean --worktrees ~/code ~/'my code' '/tmp/it'\\''s' --days 7 \
+             --depth 12 --skip ~/'code/keep me' --no-gh"
         );
     }
 }

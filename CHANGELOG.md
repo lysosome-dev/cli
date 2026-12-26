@@ -22,6 +22,24 @@ All notable changes to this project are documented here. The format follows
 
 - `lysosome-core`: `model::Skipped` has a new public field, `app_data`.
 
+### Fixed
+
+- `clean --empty-own-trash` no longer takes something you trashed later under
+  the same name for its own: an item that arrived after lysosome's log entry is
+  refused.
+- The Claude Code plugin's `auto_tidy` leaves the build output of dirty and
+  locked worktrees alone, as documented.
+- `clean --plan-token` on a terminal prints the token instead of asking to
+  clean.
+- The `clean` command `scan` suggests repeats `--skip` and `--depth`.
+- When an MCP client disconnects during a confirmed clean, the item in
+  progress finishes and is logged; the remaining ones are not started.
+- When a nested worktree is refused after others were removed, the result and
+  the action log say which went and where their rescued files are.
+- Docker Desktop's disk image is no longer reported smaller by what another
+  engine (OrbStack, Colima, a remote host) uses.
+- `DO_NOT_TRACK` and `LYSOSOME_TELEMETRY` accept any letter case.
+
 ## [0.6.0] - 2026-12-25
 
 ### Security
