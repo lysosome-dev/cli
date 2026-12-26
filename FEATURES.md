@@ -7,7 +7,7 @@ Each line is tagged:
 - `unreleased` means it is on main but not yet released.
 - `partial` means it works, with the limits that line states.
 
-Versions: CLI 0.6.0 (MIT, Rust, macOS and Linux). Desktop app 1.0.1 (macOS on Apple Silicon and Intel; Linux x86_64 as .deb and AppImage). Site: [lysosome.dev](https://lysosome.dev).
+Versions: CLI 0.7.0 (MIT, Rust, macOS and Linux). Desktop app 1.0.1 (macOS on Apple Silicon and Intel; Linux x86_64 as .deb and AppImage). Site: [lysosome.dev](https://lysosome.dev).
 
 ## Find
 
@@ -29,7 +29,7 @@ Versions: CLI 0.6.0 (MIT, Rust, macOS and Linux). Desktop app 1.0.1 (macOS on Ap
 - shipped: Sizes are measured like `du`, and hard links within an item are counted once.
 - partial: `clean` measures the real reclaim for conda and pnpm (by link counts) and Homebrew (with `brew cleanup -s --dry-run`). APFS clones and copies are still shown as "up to".
 - shipped: `--skip <PATH>` leaves a folder out, which avoids macOS privacy prompts. `--top`, `--all` (also list active items) and `--depth` (repo search depth) shape the output. `--summary` prints totals by status, category and kind.
-- unreleased: `LYSOSOME_SKIP_APP_DATA=1` keeps scans and `lysosome mcp` out of `~/Library/Containers` and `~/Library/Group Containers`, so macOS doesn't ask about other apps' data. The scan says what it left out.
+- shipped: `LYSOSOME_SKIP_APP_DATA=1` keeps scans and `lysosome mcp` out of `~/Library/Containers` and `~/Library/Group Containers`, so macOS doesn't ask about other apps' data. The scan says what it left out.
 - shipped: `lysosome caches` lists only the machine-wide items, filtered with `--category`.
 - shipped: `scan --share` makes a totals card with no paths and copies it to the clipboard. Nothing is uploaded.
 - shipped: `--debug` (on `scan`, `worktrees` and `clean`) writes a session log next to the action log and prints its path: detectors run, items kept and why, and the commands invoked. The home folder is shown as `~` and file contents are never logged. Without the flag nothing is written.
