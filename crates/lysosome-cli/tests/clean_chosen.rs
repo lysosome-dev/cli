@@ -399,47 +399,105 @@ fn a_live_session_keeps_a_chosen_worktree() {
     assert!(elsewhere.1);
 }
 
-#[test]
-fn squash_merged_and_offline_gh_answer_the_same() {
+/// `git <args>` in `dir`, everything dated 2020.
+fn git_2020(fx: &Fixture, dir: &Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .env("HOME", fx.p("home"))
+        .env("GIT_CONFIG_GLOBAL", fx.p("gitconfig"))
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_AUTHOR_DATE", "2020-01-01T00:00:00Z")
+        .env("GIT_COMMITTER_DATE", "2020-01-01T00:00:00Z")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{args:?}: {}", text(&out.stderr));
+    text(&out.stdout).trim().to_string()
+}
+
+/// Make `dir`'s worktree metadata look unused since 2020.
+fn age(gitdir: &Path) {
+    let old = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_577_880_000);
+    for f in ["index", "HEAD", "logs/HEAD"] {
+        if let Ok(f) = fs::File::options().append(true).open(gitdir.join(f)) {
+            f.set_modified(old).unwrap();
+        }
+    }
+}
+
+/// `app-unpushed` is squash-merged in PR 42, as far as `gh` can tell.
+fn squash_merged() -> (Fixture, String) {
     let fx = Fixture::new("make_worktrees.sh");
-    let git = |dir: &str, args: &[&str]| {
-        let out = Command::new("git")
-            .arg("-C")
-            .arg(fx.p(dir))
-            .args(args)
-            .env("HOME", fx.p("home"))
-            .output()
-            .unwrap();
-        text(&out.stdout).trim().to_string()
-    };
     let url = "https://github.com/acme/app.git";
-    git("code/app", &["remote", "set-url", "origin", url]);
-    let head = git("code/app-unpushed", &["rev-parse", "HEAD"]);
+    let app = fx.p("code/app");
+    git_2020(&fx, &app, &["remote", "set-url", "origin", url]);
+    let head = git_2020(&fx, &fx.p("code/app-unpushed"), &["rev-parse", "HEAD"]);
     let pr = json!([{ "number": 42, "headRefOid": head, "mergedAt": "2026-01-01T00:00:00Z",
         "url": "https://github.com/acme/app/pull/42", "baseRefName": "main",
         "headRepositoryOwner": { "login": "acme" } }]);
     let repo = r#"{"defaultBranchRef":{"name":"main"},"owner":{"login":"acme"}}"#;
+    let body = format!(
+        "case \"$1 $3\" in repo*acme/app) echo '{repo}';; pr*) echo '{pr}';; *) exit 1;; esac"
+    );
+    (fx, body)
+}
+
+/// Whether GitHub's word is had for one worktree can depend on the other
+/// repositories, so a chosen worktree that needs it gets the full scan.
+#[test]
+fn a_worktree_that_needs_github_gets_the_full_scan() {
+    let (fx, gh) = squash_merged();
     let id = [fx.id("code/app-unpushed")];
-
-    fx.script(
-        "gh",
-        &format!("case \"$1\" in repo) echo '{repo}';; pr) echo '{pr}';; *) exit 1;; esac"),
-    );
+    fx.script("gh", &gh);
     let (d, narrowed) = fx.same_plan(&id, &["--worktrees"]);
-    assert!(narrowed);
+    assert!(!narrowed);
     assert_eq!(d["items"][0]["reason"], "clean, squash-merged in PR #42");
+    // A worktree that doesn't need it is still looked at alone.
+    let merged = [fx.id("code/app-merged")];
+    assert!(fx.same_plan(&merged, &["--worktrees"]).1);
 
-    fx.script(
-        "gh",
-        "echo 'error connecting to api.github.com' >&2; exit 1",
-    );
+    fx.script("gh", "echo 'error connecting' >&2; exit 1");
     let (d, narrowed) = fx.same_plan(&id, &["--worktrees"]);
     assert!(!narrowed && d["items"].as_array().unwrap().is_empty());
-    // A worktree that doesn't need GitHub's word is not held up by it.
-    assert!(
-        fx.same_plan(&[fx.id("code/app-merged")], &["--worktrees"])
-            .1
+    assert!(fx.same_plan(&merged, &["--worktrees"]).1);
+}
+
+/// Repositories `gh` can't open stop the lookups for the whole host. The full
+/// scan then holds the squash-merged worktree back, and so must a clean of
+/// only that worktree.
+#[test]
+fn unrelated_repositories_gh_cannot_open_hold_a_chosen_worktree_back() {
+    let (fx, gh) = squash_merged();
+    for i in 0..12 {
+        let repo = fx.p(&format!("code/aa{i}"));
+        let wt = fx.p(&format!("code/aa{i}-wt"));
+        fs::create_dir_all(&repo).unwrap();
+        let commit = ["commit", "-q", "--allow-empty", "-m", "x"];
+        git_2020(&fx, &repo, &["init", "-q"]);
+        git_2020(&fx, &repo, &commit);
+        let url = format!("https://github.com/acme/deleted{i}.git");
+        git_2020(&fx, &repo, &["remote", "add", "origin", &url]);
+        let wt_arg = wt.to_str().unwrap();
+        git_2020(&fx, &repo, &["worktree", "add", "-q", "-b", "w", wt_arg]);
+        git_2020(&fx, &wt, &commit);
+        age(&repo.join(format!(".git/worktrees/aa{i}-wt")));
+    }
+    fx.script("gh", &gh);
+    // The squash-merged worktree's own lookup always comes last.
+    let id = fx.id("code/app-unpushed");
+    let wt = fx.p("code/app-unpushed");
+    let git = fs::read_to_string(fx.p("bin/git")).unwrap();
+    let wait = format!(
+        "case \"$*\" in *'{} rev-parse --verify --quiet HEAD') sleep 3;; esac",
+        wt.display()
     );
+    fx.script("git", &format!("{wait}\n{git}"));
+    let (d, narrowed) = fx.same_plan(&[id], &["--worktrees"]);
+    assert!(!narrowed);
+    assert!(d["items"].as_array().unwrap().is_empty(), "{d:#}");
 }
 
 /// A saved plan, changed or not before it is confirmed. Two copies of one

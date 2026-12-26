@@ -319,10 +319,9 @@ pub fn run(args: &CleanArgs, global: &GlobalArgs) -> Result<CleanOutput> {
             let scan = scan_for(Some(only));
             let plan = plan_for(&scan);
             let complete = scan.runs.iter().all(|r| r.error.is_none())
-                && scan
-                    .projects
-                    .as_ref()
-                    .is_some_and(|p| !p.sizes_need_full_scan)
+                && scan.projects.as_ref().is_some_and(|p| {
+                    !p.sizes_need_full_scan && !p.worktrees.stats.github_needs_full_scan
+                })
                 && clean::plans_every_id(&plan, &sel);
             if !complete {
                 crate::debug::log("chosen items: narrow scan incomplete, scanning everything");
