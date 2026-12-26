@@ -7,6 +7,21 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **`LYSOSOME_SKIP_APP_DATA=1` keeps scans out of other apps' data on macOS.**
+  Nothing under `~/Library/Containers` or `~/Library/Group Containers` is
+  read, listed or even checked for existence, so macOS doesn't ask whether
+  lysosome "would like to access data from other apps". For agents and scripts,
+  where macOS can ask again on every run. Docker Desktop's and OrbStack's disk
+  images and sandboxed apps' caches are then not reported; `docker system df`
+  items still are. Scans say what was left out (`skipped.app_data` in
+  `--json`). Nothing changes when it isn't set.
+
+### Changed
+
+- `lysosome-core`: `model::Skipped` has a new public field, `app_data`.
+
 ## [0.6.0] - 2026-12-25
 
 ### Security

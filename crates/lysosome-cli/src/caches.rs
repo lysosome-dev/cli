@@ -353,6 +353,9 @@ fn render_table(
         ))
     )
     .ok();
+    if let Some(l) = crate::ui::app_data_line(paths) {
+        writeln!(o, "  {}", p.dim(l)).ok();
+    }
     o
 }
 

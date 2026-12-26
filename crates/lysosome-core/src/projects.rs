@@ -207,6 +207,7 @@ impl ProjectScan {
             permission_denied: self.worktrees.stats.permission_denied,
             other_errors: self.worktrees.stats.other_errors,
             missing_roots: self.worktrees.missing_roots.clone(),
+            app_data: Vec::new(),
         }
     }
 }

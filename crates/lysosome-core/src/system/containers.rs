@@ -7,7 +7,9 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use super::{finish, parse_human_bytes, parse_timestamp, real_dir, Item, SystemEnv};
+use super::{
+    finish, lstat, parse_human_bytes, parse_timestamp, read_text, real_dir, Item, SystemEnv,
+};
 use crate::detector::ScanContext;
 use crate::model::{Category, Finding, Tier};
 
@@ -270,7 +272,7 @@ fn docker_raw_path(home: &Path) -> Option<PathBuf> {
     let group = home.join("Library/Group Containers/group.com.docker");
     let configured = ["settings-store.json", "settings.json"]
         .iter()
-        .filter_map(|f| std::fs::read_to_string(group.join(f)).ok())
+        .filter_map(|f| read_text(&group.join(f)))
         .filter_map(|s| serde_json::from_str::<Value>(&s).ok())
         .find_map(|v| {
             v.get("DataFolder")
@@ -286,7 +288,7 @@ fn docker_raw_path(home: &Path) -> Option<PathBuf> {
             home.join(".docker/desktop/vms/0/data"),
         ])
         .map(|d| d.join("Docker.raw"))
-        .find(|p| std::fs::symlink_metadata(p).is_ok_and(|m| m.is_file()))
+        .find(|p| lstat(p).is_some_and(|m| m.is_file()))
 }
 
 /// Bytes Docker says it uses: the sum of `Size` over `docker system df

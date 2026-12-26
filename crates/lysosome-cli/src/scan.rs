@@ -781,6 +781,9 @@ fn footer(o: &mut String, run: &ScanRun, p: &Painter, paths: &PathShortener) {
         ))
     )
     .ok();
+    if let Some(l) = crate::ui::app_data_line(paths) {
+        writeln!(o, "  {}", p.dim(l)).ok();
+    }
     let sk = &run.report.skipped;
     let mut bits = Vec::new();
     if sk.permission_denied > 0 {
