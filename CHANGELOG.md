@@ -7,6 +7,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-26
+
 ### Added
 
 - **`LYSOSOME_SKIP_APP_DATA=1` keeps scans out of other apps' data on macOS.**
@@ -452,7 +454,8 @@ First release.
   and a Homebrew tap (`brew install lysosome-dev/tap/lysosome`). Archives
   include man pages and shell completions.
 
-[Unreleased]: https://github.com/lysosome-dev/cli/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/lysosome-dev/cli/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/lysosome-dev/cli/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/lysosome-dev/cli/compare/v0.5.1...v0.6.0
 [0.5.1]: https://github.com/lysosome-dev/cli/compare/v0.4.1...v0.5.1
 [0.4.1]: https://github.com/lysosome-dev/cli/compare/v0.4.0...v0.4.1
