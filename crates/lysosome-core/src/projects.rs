@@ -171,6 +171,8 @@ pub struct ProjectStats {
     pub size_errors: u64,
     /// Git processes spawned by the whole scan.
     pub git_calls: u64,
+    /// Those that gave no answer (error, timeout). See [`Git::failures`].
+    pub git_failures: u64,
     pub total: Duration,
 }
 
@@ -349,6 +351,7 @@ pub fn scan(opts: &ScanOptions, progress: &dyn Progress) -> Result<ProjectScan> 
         candidates: n_candidates,
         size_errors,
         git_calls: git.calls(),
+        git_failures: git.failures(),
         total: started.elapsed(),
     };
     Ok(ProjectScan {

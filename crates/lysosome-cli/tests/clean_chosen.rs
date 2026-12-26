@@ -500,6 +500,121 @@ fn unrelated_repositories_gh_cannot_open_hold_a_chosen_worktree_back() {
     assert!(d["items"].as_array().unwrap().is_empty(), "{d:#}");
 }
 
+/// Break the worktree whose metadata is `gitdir`, so git fails in it.
+const DAMAGE: &[fn(&Fixture, &Path)] = &[
+    |_, gitdir| fs::write(gitdir.join("HEAD"), "").unwrap(),
+    |fx, gitdir| {
+        let config = ["config", "extensions.worktreeConfig", "true"];
+        git_2020(fx, gitdir.ancestors().nth(3).unwrap(), &config);
+        fs::write(gitdir.join("config.worktree"), "[broken\n").unwrap();
+    },
+];
+
+/// The chosen worktree, or one inside it, is damaged: held back.
+#[test]
+fn a_damaged_chosen_worktree_is_held_back() {
+    for damage in DAMAGE {
+        let fx = Fixture::new("make_worktrees.sh");
+        for name in ["app-merged", "app-pushed"] {
+            damage(&fx, &fx.p("code/app/.git/worktrees").join(name));
+            let id = [fx.id(&format!("code/{name}"))];
+            let (d, narrowed) = fx.same_plan(&id, &["--worktrees", "--no-gh"]);
+            assert!(!narrowed && d["items"].as_array().unwrap().is_empty());
+        }
+        let fx = Fixture::new("make_workspace.sh");
+        let outer = [fx.id("code/ws/.claude/worktrees/done")];
+        assert!(fx.same_plan(&outer, BOTH).1);
+        let inner = fs::read_to_string(fx.p("code/ws/.claude/worktrees/done/cli/.git")).unwrap();
+        let inner = inner.trim().strip_prefix("gitdir: ").unwrap();
+        damage(&fx, Path::new(inner));
+        let (d, narrowed) = fx.same_plan(&outer, BOTH);
+        assert!(!narrowed && d["items"].as_array().unwrap().is_empty());
+    }
+}
+
+/// Every single git call about the chosen item must have answered: with any
+/// one failing, the narrow scan plans nothing itself.
+#[test]
+fn any_failed_check_on_the_chosen_item_ends_the_narrow_scan() {
+    let fx = Fixture::new("make_worktrees.sh");
+    let id = fx.id("code/app-merged");
+    let args = ["--json", "--no-gh", "--only", &id];
+    assert!(doc(&fx.clean(false, &args).0).1);
+    let log = fs::read_to_string(fx.p("git.log")).unwrap();
+    let real = fs::read_to_string(fx.p("bin/git")).unwrap();
+    let dir = format!("{} ", fx.p("code/app-merged").display());
+    let checks: BTreeSet<&str> = log
+        .lines()
+        .filter_map(|l| l.split_once(&dir)?.1.split(' ').next())
+        .collect();
+    // The default branch, the remote, and whether the work is safe.
+    for c in ["symbolic-ref", "remote", "status", "merge-base", "rev-list"] {
+        assert!(checks.contains(c), "{c} not in {checks:?}");
+    }
+    for check in checks {
+        for fail in ["exit 128", "kill -9 $$"] {
+            let when = format!("case \"$*\" in *'{dir}{check}'*) {fail};; esac");
+            fx.script("git", &format!("{when}\n{real}"));
+            let (d, narrowed) = doc(&fx.clean(false, &args).0);
+            assert!(!narrowed, "{check} {fail}: {d:#}");
+        }
+    }
+}
+
+/// Git failing in *another* worktree of the repository is no word about the
+/// chosen one. The full scan may then hold it back (see issue 130); the
+/// narrow scan gives the answer the full scan gives once that is repaired.
+#[test]
+fn a_damaged_sibling_does_not_matter() {
+    for damage in DAMAGE {
+        let fx = Fixture::new("make_worktrees.sh");
+        let gitdir = fx.p("code/app/.git/worktrees/app-dirty");
+        let head = fs::read(gitdir.join("HEAD")).unwrap();
+        damage(&fx, &gitdir);
+        for name in ["app-merged", "app-pushed"] {
+            let id = fx.id(&format!("code/{name}"));
+            let args = ["--json", "--no-gh", "--only", &id];
+            let (d, narrowed) = doc(&fx.clean(false, &args).0);
+            assert!(narrowed && d["items"][0]["id"] == *id, "{d:#}");
+            let broken = fs::read(gitdir.join("HEAD")).unwrap();
+            let config = fs::read(gitdir.join("config.worktree"));
+            fs::write(gitdir.join("HEAD"), &head).unwrap();
+            let _ = fs::remove_file(gitdir.join("config.worktree"));
+            assert_eq!(doc(&fx.clean(true, &args).0).0, d);
+            fs::write(gitdir.join("HEAD"), broken).unwrap();
+            if let Ok(c) = config {
+                fs::write(gitdir.join("config.worktree"), c).unwrap();
+            }
+        }
+    }
+}
+
+/// Work that appears after the narrow scan, right before the worktree would
+/// go: the re-check sees it.
+#[test]
+fn work_that_appears_between_the_narrow_scan_and_removal_is_kept() {
+    let fx = Fixture::new("make_worktrees.sh");
+    let real = fs::read_to_string(fx.p("bin/git")).unwrap();
+    let wt = fx.p("code/app-merged");
+    let id = fx.id("code/app-merged");
+    // The scan's `git status` is the first one, the re-check's the second.
+    let late = format!(
+        "case \"$*\" in *'{} status'*) if [ -e '{seen}' ]; then echo wip > '{}'; fi; : > '{seen}';; esac",
+        wt.display(),
+        wt.join("wip.txt").display(),
+        seen = fx.p("seen").display(),
+    );
+    fx.script("git", &format!("{late}\n{real}"));
+    let (out, _) = fx.clean(false, &["--yes", "--json", "--no-gh", "--only", &id]);
+    let (d, narrowed) = doc(&out);
+    assert!(narrowed, "{d:#}");
+    let result = &d["items"][0]["result"];
+    assert_eq!(result["outcome"], "skipped", "{d:#}");
+    let message = result["message"].as_str().unwrap();
+    assert!(message.contains("untracked file"), "{message}");
+    assert!(wt.join("wip.txt").is_file());
+}
+
 /// A saved plan, changed or not before it is confirmed. Two copies of one
 /// tree: each is cleaned one way, and both must end up the same.
 #[test]

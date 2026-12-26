@@ -61,7 +61,25 @@ fn plan(roots: Vec<PathBuf>, home: &Path, sel: &Selection) -> clean::Plan {
     // Only the squash scenario has a (fake) gh and a GitHub remote.
     ctx.github = true;
     let run = detectors::run(&detectors::project_detectors(), &ctx);
-    clean::plan(&run.report.findings, sel, PlanOptions::default())
+    let full = clean::plan(&run.report.findings, sel, PlanOptions::default());
+    // The same items chosen by id come from a scan of only those: what the
+    // re-check catches below, it catches after that scan.
+    let chosen = Selection {
+        only: full.items.iter().map(|i| i.id.clone()).collect(),
+        ..sel.clone()
+    };
+    ctx.only_paths = clean::chosen_paths(&chosen);
+    let run = detectors::run(&detectors::project_detectors(), &ctx);
+    if run
+        .projects
+        .as_ref()
+        .is_some_and(|p| p.worktrees.stats.github_needs_full_scan)
+    {
+        return full;
+    }
+    let narrow = clean::plan(&run.report.findings, &chosen, PlanOptions::default());
+    assert_eq!(full.items, narrow.items);
+    narrow
 }
 
 fn outcome_of<'a>(

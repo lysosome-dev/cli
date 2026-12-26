@@ -318,14 +318,32 @@ pub fn run(args: &CleanArgs, global: &GlobalArgs) -> Result<CleanOutput> {
         .and_then(|only| {
             let scan = scan_for(Some(only));
             let plan = plan_for(&scan);
-            let complete = scan.runs.iter().all(|r| r.error.is_none())
-                && scan.projects.as_ref().is_some_and(|p| {
-                    !p.sizes_need_full_scan && !p.worktrees.stats.github_needs_full_scan
-                })
-                && clean::plans_every_id(&plan, &sel);
-            if !complete {
-                crate::debug::log("chosen items: narrow scan incomplete, scanning everything");
+            let projects = scan.projects.as_ref();
+            let incomplete = [
+                (
+                    "a detector failed",
+                    scan.runs.iter().any(|r| r.error.is_some()),
+                ),
+                (
+                    "shared sizes",
+                    projects.is_none_or(|p| p.sizes_need_full_scan),
+                ),
+                (
+                    "needs gh",
+                    projects.is_none_or(|p| p.worktrees.stats.github_needs_full_scan),
+                ),
+                // Every check on the chosen items must have got an answer.
+                (
+                    "git failed",
+                    projects.is_none_or(|p| p.stats.git_failures > 0),
+                ),
+                ("not all planned", !clean::plans_every_id(&plan, &sel)),
+            ];
+            let why = incomplete.iter().find(|(_, is)| *is);
+            if let Some((why, _)) = why {
+                crate::debug::log(&format!("chosen items: {why}, scanning everything"));
             }
+            let complete = why.is_none();
             complete.then_some((scan, plan))
         });
     let narrowed = narrow.is_some();
