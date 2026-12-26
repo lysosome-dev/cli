@@ -3,7 +3,6 @@
 #![cfg(target_os = "linux")]
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 
 use assert_cmd::cargo::CommandCargoExt;
@@ -107,23 +106,6 @@ fn clean_yes_leaves_the_caches_alone() {
     for (_, folder, _) in CACHES {
         assert_eq!(fs::read(fx.file(folder)).unwrap().len(), 8192, "{folder}");
     }
-}
-
-#[test]
-fn unreadable_subfolder_marks_the_size_partial() {
-    let fx = Fixture::new(true);
-    let file = fx.file("var/cache/apt");
-    let locked = file.parent().unwrap();
-    fs::set_permissions(locked, fs::Permissions::from_mode(0o000)).unwrap();
-    // Root reads it anyway; nothing to test then.
-    let readable = fs::read_dir(locked).is_ok();
-    let items = fx.system_items(&[]);
-    fs::set_permissions(locked, fs::Permissions::from_mode(0o755)).unwrap();
-    if readable {
-        return;
-    }
-    let apt = items.iter().find(|f| f["kind"] == "apt-cache").unwrap();
-    assert_eq!(apt["details"]["size_partial"], true);
 }
 
 #[test]

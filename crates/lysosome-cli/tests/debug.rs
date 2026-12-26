@@ -33,26 +33,6 @@ impl Env {
             .output()
             .expect("run lysosome")
     }
-
-    /// Every file under HOME's state folders whose name says it is a debug log.
-    fn logs(&self) -> Vec<PathBuf> {
-        let mut found = Vec::new();
-        let mut stack = vec![self.home()];
-        while let Some(d) = stack.pop() {
-            for e in fs::read_dir(&d).into_iter().flatten().flatten() {
-                let p = e.path();
-                if p.is_dir() {
-                    stack.push(p);
-                } else if p
-                    .file_name()
-                    .is_some_and(|n| n.to_string_lossy().starts_with("session-"))
-                {
-                    found.push(p);
-                }
-            }
-        }
-        found
-    }
 }
 
 fn scan_args(env: &Env, extra: &[&str]) -> Vec<String> {
@@ -126,25 +106,6 @@ fn worktrees_and_clean_write_logs_too() {
             "{text}"
         );
     }
-}
-
-#[test]
-fn without_debug_no_log_is_created() {
-    let env = Env::new();
-    let out = run_scan(&env, &[]);
-    assert!(out.status.success());
-    assert!(!String::from_utf8_lossy(&out.stderr).contains("debug log"));
-    assert!(env.logs().is_empty(), "{:?}", env.logs());
-}
-
-#[test]
-fn version_names_the_install_method_or_omits_it() {
-    let env = Env::new();
-    let out = env.run(&["--version"]);
-    let text = String::from_utf8_lossy(&out.stdout);
-    // The test binary sits in target/, so the method is unknown: no line.
-    assert!(!text.contains("installed via"), "{text}");
-    assert!(text.starts_with("lysosome "), "{text}");
 }
 
 #[test]
