@@ -7,6 +7,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `scan` lists OpenCode's database and its sidecar files (in
+  `$XDG_DATA_HOME/opencode`, default `~/.local/share/opencode`) as one REVIEW
+  item with their total size and last use. It holds your session history, so
+  lysosome never opens, vacuums or deletes it.
+
 ### Changed
 
 - **Cleaning chosen items no longer re-checks every project.** When every

@@ -24,6 +24,7 @@ Versions: CLI 0.7.0 (MIT, Rust, macOS and Linux). Desktop app 1.0.1 (macOS on Ap
 - shipped: Xcode DerivedData, DeviceSupport (iOS, watchOS, tvOS, visionOS), simulator runtimes, unavailable simulators and Archives (for review). macOS only.
 - shipped: Package caches for npm, pnpm (old store versions flagged), Yarn, Bun, pip, uv, conda, Cargo, Go, Gradle, Maven, Homebrew and CocoaPods.
 - shipped: On Linux, the apt, dnf, libdnf5 and rpm-ostree system caches are listed for review with their size (partial when some folders can't be read) and the command to run yourself. They are report-only: lysosome never runs it, uses sudo or deletes them.
+- unreleased: OpenCode's database and its sidecar files are listed for review with their total size and last use, because they hold your session history. They are report-only: lysosome never opens, vacuums or deletes them.
 - shipped: Android emulators and SDK system images. VS Code, Cursor and JetBrains caches.
 - shipped: App caches that no other detector owns: `~/Library/Caches` or `~/.cache` folders, Chromium browser profile caches, Electron app caches (Slack, Discord, …) and sandboxed apps' caches. Anything written in the last day is ACTIVE.
 - shipped: Sizes are measured like `du`, and hard links within an item are counted once.

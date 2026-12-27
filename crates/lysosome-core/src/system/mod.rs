@@ -40,6 +40,7 @@ mod containers;
 mod editors;
 #[cfg(any(target_os = "linux", test))]
 mod linux;
+mod opencode;
 mod packages;
 pub mod tools;
 #[cfg(target_os = "macos")]
@@ -210,6 +211,7 @@ pub fn detectors_with(env: Arc<SystemEnv>) -> Vec<Box<dyn Detector>> {
     table.extend(android::TABLE);
     table.extend(editors::TABLE);
     table.extend(apps::TABLE);
+    table.extend(opencode::TABLE);
     table
         .into_iter()
         .map(|(id, category, scan)| {
