@@ -11,13 +11,14 @@
 //! status, size, `last_activity`; rows group under `details.project` when
 //! present), so a new detector needs no CLI changes.
 
+use std::collections::HashSet;
 use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
 use crate::detector::{ArtifactDetector, Detector, DetectorOutput, ScanContext, WorktreeDetector};
 use crate::error::Error;
 use crate::limit::Stop;
-use crate::model::{Category, Report, Skipped};
+use crate::model::{Category, Finding, Report, Skipped};
 use crate::projects::ProjectScan;
 
 /// Detectors that scan the user's roots: worktrees, then project artifacts.
@@ -178,6 +179,7 @@ pub fn run(detectors: &[Box<dyn Detector>], ctx: &ScanContext<'_>) -> ScanRun {
         }
         runs.push(run);
     }
+    drop_listed_tmp(&mut findings);
     let roots = projects
         .as_ref()
         .map(|p| p.worktrees.roots.clone())
@@ -188,6 +190,24 @@ pub fn run(detectors: &[Box<dyn Detector>], ctx: &ScanContext<'_>) -> ScanRun {
         projects,
         total: started.elapsed(),
     }
+}
+
+/// Drop temporary-folder leftovers that hold, or sit inside, another finding
+/// (a worktree in `/tmp`, say), so no byte is counted twice.
+fn drop_listed_tmp(findings: &mut Vec<Finding>) {
+    let (tmp, others): (Vec<&Finding>, Vec<&Finding>) = findings
+        .iter()
+        .partition(|f| f.kind == crate::system::TMP_KIND);
+    let listed: HashSet<String> = tmp
+        .iter()
+        .filter(|t| {
+            others
+                .iter()
+                .any(|o| o.path.starts_with(&t.path) || t.path.starts_with(&o.path))
+        })
+        .map(|t| t.id.clone())
+        .collect();
+    findings.retain(|f| !listed.contains(&f.id));
 }
 
 fn merge_skipped(into: &mut Skipped, other: Skipped) {
@@ -203,7 +223,7 @@ fn merge_skipped(into: &mut Skipped, other: Skipped) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{Finding, Status, Tier};
+    use crate::model::{Status, Tier};
 
     struct Fake(Category, Option<u64>);
 
@@ -247,6 +267,27 @@ mod tests {
         assert!(out.runs[1].error.is_some());
         assert!(!out.all_failed());
         assert!(out.projects.is_none());
+    }
+
+    #[test]
+    fn a_temporary_entry_holding_another_finding_is_dropped() {
+        let finding = |kind: &str, path: &str| {
+            let mut f = Fake(Category::AppCaches, Some(1))
+                .scan(&ScanContext::new(vec![], "/nonexistent".into()))
+                .unwrap()
+                .remove(0);
+            (f.id, f.kind, f.path) = (format!("{kind}:{path}"), kind.into(), path.into());
+            f
+        };
+        let tmp = crate::system::TMP_KIND;
+        let mut all = vec![
+            finding(tmp, "/tmp/a"),
+            finding("worktree", "/tmp/a/wt"),
+            finding(tmp, "/tmp/ab"),
+        ];
+        drop_listed_tmp(&mut all);
+        let left: Vec<_> = all.iter().map(|f| f.path.to_str().unwrap()).collect();
+        assert_eq!(left, ["/tmp/a/wt", "/tmp/ab"]);
     }
 
     /// Stalls until it is told to stop, then says so.

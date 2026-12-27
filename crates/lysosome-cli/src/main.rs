@@ -68,6 +68,8 @@ Sections:
   Git worktrees                      same as `lysosome worktrees`
   AI models, Xcode, Package caches,  machine-wide data, same as `lysosome caches`;
   Containers, Android, Editor caches not limited by ROOTS (skip with --no-system)
+  App caches                         includes your /tmp entries of 100 MiB or
+                                     more (REVIEW only, never cleaned)
 
 Artifact folders are REMOVABLE when their project (last commit, checkout or
 staging, whichever is newest) has been idle --days or more, ACTIVE otherwise.
