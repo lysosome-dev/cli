@@ -7,6 +7,15 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `scan` lists large leftovers in `/tmp` (`/private/tmp` on macOS): top-level
+  files and folders you own of 100 MiB or more, with size and last-modified
+  time, as `tmp-leftover` items in App caches. They are `REVIEW`, so `clean`
+  never removes them. Symlinks, other filesystems and unreadable entries are
+  left out, and so is an entry holding another finding, such as a worktree.
+  `--no-system` skips them.
+
 ### Changed
 
 - **Cleaning chosen items no longer re-checks every project.** When every

@@ -78,6 +78,8 @@ impl Home {
         };
         cmd.env_clear()
             .env("HOME", &self.dir)
+            // Never the real `/tmp`.
+            .env("LYSOSOME_SYSTEM_ROOT", &self.dir)
             .env("PATH", "/usr/bin:/bin")
             .env("NO_COLOR", "1")
             .current_dir(&self.dir)

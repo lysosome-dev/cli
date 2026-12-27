@@ -131,6 +131,7 @@ Known locations (check each exists; resolve tool-reported paths at runtime where
 | Package caches | npm `~/.npm/_cacache`, pnpm store, Yarn, Bun `~/.bun/install/cache`, pip, uv, conda `pkgs`, Cargo `~/.cargo/registry`, Go mod/build cache, Gradle `~/.gradle/caches`, Maven `~/.m2/repository`, Homebrew, CocoaPods | Low-cost regenerable |
 | Android | `~/.android/avd`, SDK `system-images` | High cost |
 | Editors | VS Code, Cursor, JetBrains caches | Low-cost regenerable |
+| App caches | Own top-level entries of 100 MiB or more in `/tmp` (`/private/tmp` on macOS) | Review |
 
 **Safety tiers** (shown on every finding):
 1. `regenerable` — caches, DerivedData. One-click safe.

@@ -41,10 +41,12 @@ mod editors;
 #[cfg(any(target_os = "linux", test))]
 mod linux;
 mod packages;
+mod tmp;
 pub mod tools;
 #[cfg(target_os = "macos")]
 mod xcode;
 
+pub(crate) use tmp::KIND as TMP_KIND;
 pub use tools::Tools;
 
 /// How long one system detector may take. Tool calls have their own, shorter
@@ -66,7 +68,6 @@ pub struct SystemEnv {
     /// How long one detector may take before it is given up on.
     pub detector_timeout: Duration,
     /// Where system folders such as `var/cache` live; `None` reads none.
-    #[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
     system_root: Option<PathBuf>,
 }
 
@@ -125,7 +126,6 @@ impl SystemEnv {
     }
 
     /// The folder standing for `/` when reading system folders.
-    #[cfg(any(target_os = "linux", test))]
     pub(crate) fn system_root(&self) -> Option<&Path> {
         self.system_root.as_deref()
     }
@@ -210,6 +210,7 @@ pub fn detectors_with(env: Arc<SystemEnv>) -> Vec<Box<dyn Detector>> {
     table.extend(android::TABLE);
     table.extend(editors::TABLE);
     table.extend(apps::TABLE);
+    table.extend(tmp::TABLE);
     table
         .into_iter()
         .map(|(id, category, scan)| {
