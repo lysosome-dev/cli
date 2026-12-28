@@ -132,6 +132,7 @@ Known locations (check each exists; resolve tool-reported paths at runtime where
 | Android | `~/.android/avd`, SDK `system-images` | High cost |
 | Editors | VS Code, Cursor, JetBrains caches | Low-cost regenerable |
 | App caches | Own top-level entries of 100 MiB or more in `/tmp` (`/private/tmp` on macOS) | Review |
+| App caches | `connector-downloads` folders under `~/.claude/projects` (files Claude Code saved from connectors); transcripts are never listed | Review |
 
 **Safety tiers** (shown on every finding):
 1. `regenerable` — caches, DerivedData. One-click safe.

@@ -27,6 +27,7 @@ Versions: CLI 0.7.0 (MIT, Rust, macOS and Linux). Desktop app 1.0.1 (macOS on Ap
 - shipped: Android emulators and SDK system images. VS Code, Cursor and JetBrains caches.
 - shipped: App caches that no other detector owns: `~/Library/Caches` or `~/.cache` folders, Chromium browser profile caches, Electron app caches (Slack, Discord, …) and sandboxed apps' caches. Anything written in the last day is ACTIVE.
 - unreleased: Your files and folders of 100 MiB or more at the top of `/tmp` (`/private/tmp` on macOS) are listed for review with size and last-modified time. They are report-only.
+- unreleased: Files Claude Code saved from connectors (`connector-downloads` folders under `~/.claude/projects`) are listed for review with size and last-modified time. They are report-only, and transcripts are never counted or cleaned.
 - shipped: Sizes are measured like `du`, and hard links within an item are counted once.
 - partial: `clean` measures the real reclaim for conda and pnpm (by link counts) and Homebrew (with `brew cleanup -s --dry-run`). APFS clones and copies are still shown as "up to".
 - shipped: `--skip <PATH>` leaves a folder out, which avoids macOS privacy prompts. `--top`, `--all` (also list active items) and `--depth` (repo search depth) shape the output. `--summary` prints totals by status, category and kind.

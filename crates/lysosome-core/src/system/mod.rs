@@ -36,6 +36,7 @@ use crate::walk::in_skipped_app_data;
 mod ai;
 mod android;
 mod apps;
+mod claude;
 mod containers;
 mod editors;
 #[cfg(any(target_os = "linux", test))]
@@ -211,6 +212,7 @@ pub fn detectors_with(env: Arc<SystemEnv>) -> Vec<Box<dyn Detector>> {
     table.extend(editors::TABLE);
     table.extend(apps::TABLE);
     table.extend(tmp::TABLE);
+    table.extend(claude::TABLE);
     table
         .into_iter()
         .map(|(id, category, scan)| {

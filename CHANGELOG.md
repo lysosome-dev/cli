@@ -9,6 +9,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `scan` lists the files Claude Code saved from connectors: non-empty
+  `connector-downloads` folders under `~/.claude/projects`, with size and
+  last-modified time, as `claude-connector-downloads` items in App caches.
+  They are `REVIEW`, so `clean` never removes them. Transcripts are not
+  counted, symlinks are not followed, and `--skip` and `--no-system` apply.
 - `scan` lists large leftovers in `/tmp` (`/private/tmp` on macOS): top-level
   files and folders you own of 100 MiB or more, with size and last-modified
   time, as `tmp-leftover` items in App caches. They are `REVIEW`, so `clean`
