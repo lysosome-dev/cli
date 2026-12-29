@@ -9,6 +9,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Each release is listed in the official
+  [MCP Registry](https://registry.modelcontextprotocol.io) as
+  `io.github.lysosome-dev/lysosome`.
 - `scan` lists large leftovers in `/tmp` (`/private/tmp` on macOS): top-level
   files and folders you own of 100 MiB or more, with size and last-modified
   time, as `tmp-leftover` items in App caches. They are `REVIEW`, so `clean`
