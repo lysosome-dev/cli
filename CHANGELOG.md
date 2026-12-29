@@ -7,6 +7,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-29
+
 ### Added
 
 - Each release is listed in the official
@@ -50,6 +52,9 @@ All notable changes to this project are documented here. The format follows
 - `DO_NOT_TRACK` and `LYSOSOME_TELEMETRY` accept any letter case.
 
 ## [0.7.0] - 2026-12-26
+
+Tagged but never published, because its build did not finish. 0.8.0 includes
+these changes.
 
 ### Added
 
@@ -496,7 +501,8 @@ First release.
   and a Homebrew tap (`brew install lysosome-dev/tap/lysosome`). Archives
   include man pages and shell completions.
 
-[Unreleased]: https://github.com/lysosome-dev/cli/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/lysosome-dev/cli/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/lysosome-dev/cli/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/lysosome-dev/cli/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/lysosome-dev/cli/compare/v0.5.1...v0.6.0
 [0.5.1]: https://github.com/lysosome-dev/cli/compare/v0.4.1...v0.5.1
