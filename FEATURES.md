@@ -7,7 +7,7 @@ Each line is tagged:
 - `unreleased` means it is on main but not yet released.
 - `partial` means it works, with the limits that line states.
 
-Versions: CLI 0.7.0 (MIT, Rust, macOS and Linux). Desktop app 1.0.1 (macOS on Apple Silicon and Intel; Linux x86_64 as .deb and AppImage). Site: [lysosome.dev](https://lysosome.dev).
+Versions: CLI 0.8.0 (MIT, Rust, macOS and Linux). Desktop app 1.0.1 (macOS on Apple Silicon and Intel; Linux x86_64 as .deb and AppImage). Site: [lysosome.dev](https://lysosome.dev).
 
 ## Find
 
@@ -26,7 +26,7 @@ Versions: CLI 0.7.0 (MIT, Rust, macOS and Linux). Desktop app 1.0.1 (macOS on Ap
 - shipped: On Linux, the apt, dnf, libdnf5 and rpm-ostree system caches are listed for review with their size (partial when some folders can't be read) and the command to run yourself. They are report-only: lysosome never runs it, uses sudo or deletes them.
 - shipped: Android emulators and SDK system images. VS Code, Cursor and JetBrains caches.
 - shipped: App caches that no other detector owns: `~/Library/Caches` or `~/.cache` folders, Chromium browser profile caches, Electron app caches (Slack, Discord, …) and sandboxed apps' caches. Anything written in the last day is ACTIVE.
-- unreleased: Your files and folders of 100 MiB or more at the top of `/tmp` (`/private/tmp` on macOS) are listed for review with size and last-modified time. They are report-only.
+- shipped: Your files and folders of 100 MiB or more at the top of `/tmp` (`/private/tmp` on macOS) are listed for review with size and last-modified time. They are report-only.
 - shipped: Sizes are measured like `du`, and hard links within an item are counted once.
 - partial: `clean` measures the real reclaim for conda and pnpm (by link counts) and Homebrew (with `brew cleanup -s --dry-run`). APFS clones and copies are still shown as "up to".
 - shipped: `--skip <PATH>` leaves a folder out, which avoids macOS privacy prompts. `--top`, `--all` (also list active items) and `--depth` (repo search depth) shape the output. `--summary` prints totals by status, category and kind.
@@ -42,7 +42,7 @@ Versions: CLI 0.7.0 (MIT, Rust, macOS and Linux). Desktop app 1.0.1 (macOS on Ap
 - shipped: `lysosome clean` is a dry run until you pass `--yes` or answer a `[y/N]` prompt.
 - shipped: `clean -i` opens a checklist grouped by category. REVIEW items are greyed out with their reason and can't be ticked.
 - shipped: Choose what to clean by group (`--worktrees`, `--artifacts`, `--caches`), by tier (`--tier regenerable|regenerable_expensive`), by age (`--older-than 90d`), and with `--only` (ids, kinds, names or paths, exactly or as globs). REVIEW items are never cleaned.
-- unreleased: Cleaning worktrees or build folders by their exact ids checks only those items (and worktrees inside or around them), not every project; items that need `gh`'s answer still get the full scan. The other held-back items are then not counted, and the output says so (`excluded.not_counted` in JSON).
+- shipped: Cleaning worktrees or build folders by their exact ids checks only those items (and worktrees inside or around them), not every project; items that need `gh`'s answer still get the full scan. The other held-back items are then not counted, and the output says so (`excluded.not_counted` in JSON).
 - shipped: `--plan-token` saves a dry run's exact items. `clean --plan <TOKEN> --yes` cleans exactly that plan within the hour.
 - shipped: `--strip-artifacts` frees build output inside worktrees and keeps the worktrees. It also works in REVIEW worktrees, and in ACTIVE ones that have been idle a day with no agent session running.
 - shipped: Every item is re-checked right before it is touched. Anything that changed is skipped and the reason is shown. Squash-merged worktrees are checked with `gh` again.
@@ -60,7 +60,7 @@ Versions: CLI 0.7.0 (MIT, Rust, macOS and Linux). Desktop app 1.0.1 (macOS on Ap
 - shipped: MCP server (`lysosome mcp`) with `scan`, `worktrees`, `caches`, `clean` and `clean_status`. `clean` acts only with `confirm: true` plus a dry run's plan token or exact item ids. Long cleans keep running in the background, and `clean_status` returns the result.
 - shipped: Claude Code plugin with `/lysosome:status` and `/lysosome:tidy`. It reports finished worktrees when a session starts. Opt-in `auto_tidy` (`strip-merged` or `remove-merged`) acts when a session ends.
 - shipped: A skills-only edition of the plugin for the Claude Code plugin directory, with `status` and `tidy` skills and no hooks or `gh` lookups.
-- unreleased: Each release is listed in the official MCP Registry as `io.github.lysosome-dev/lysosome`.
+- shipped: Each release is listed in the official MCP Registry as `io.github.lysosome-dev/lysosome`.
 - shipped: Recipes for a SessionEnd hook that removes a worktree once its PR is merged, hourly launchd and systemd timers that also warn when free space is low, and MCP setup for Claude Code, Claude Desktop, Cursor and Codex.
 - shipped: Versioned `--json` output with schemas for scan, summary, clean, progress, errors and `--empty-own-trash`. `--progress json` streams phase, detector and findings events. Exit codes tell usage errors apart from failed cleans.
 - shipped: Squash-merge lookups can be turned off with `--no-gh` or `--offline`.
