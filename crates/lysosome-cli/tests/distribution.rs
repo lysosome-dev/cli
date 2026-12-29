@@ -102,3 +102,18 @@ fn generate_man_requires_exactly_one_dir() {
         .unwrap();
     assert_eq!(out.status.code(), Some(2));
 }
+
+/// The MCP Registry refuses a release whose crate README lacks this line, and
+/// a published crate can't be changed, so catch it before the release.
+#[test]
+fn readme_carries_the_mcp_registry_name() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let read = |file: &str| std::fs::read_to_string(root.join(file)).expect(file);
+    let server: serde_json::Value = serde_json::from_str(&read("server.json")).expect("JSON");
+    let name = server["name"].as_str().expect("name");
+    assert!(
+        read("README.md").contains(&format!("`mcp-name: {name}`")),
+        "README.md needs a visible `mcp-name: {name}`"
+    );
+    assert_eq!(server["packages"][0]["identifier"], env!("CARGO_PKG_NAME"));
+}

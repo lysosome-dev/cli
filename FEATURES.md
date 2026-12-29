@@ -60,6 +60,7 @@ Versions: CLI 0.7.0 (MIT, Rust, macOS and Linux). Desktop app 1.0.1 (macOS on Ap
 - shipped: MCP server (`lysosome mcp`) with `scan`, `worktrees`, `caches`, `clean` and `clean_status`. `clean` acts only with `confirm: true` plus a dry run's plan token or exact item ids. Long cleans keep running in the background, and `clean_status` returns the result.
 - shipped: Claude Code plugin with `/lysosome:status` and `/lysosome:tidy`. It reports finished worktrees when a session starts. Opt-in `auto_tidy` (`strip-merged` or `remove-merged`) acts when a session ends.
 - shipped: A skills-only edition of the plugin for the Claude Code plugin directory, with `status` and `tidy` skills and no hooks or `gh` lookups.
+- unreleased: Each release is listed in the official MCP Registry as `io.github.lysosome-dev/lysosome`.
 - shipped: Recipes for a SessionEnd hook that removes a worktree once its PR is merged, hourly launchd and systemd timers that also warn when free space is low, and MCP setup for Claude Code, Claude Desktop, Cursor and Codex.
 - shipped: Versioned `--json` output with schemas for scan, summary, clean, progress, errors and `--empty-own-trash`. `--progress json` streams phase, detector and findings events. Exit codes tell usage errors apart from failed cleans.
 - shipped: Squash-merge lookups can be turned off with `--no-gh` or `--offline`.

@@ -1,0 +1,22 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.lysosome-dev/lysosome",
+  "title": "lysosome",
+  "description": "Find and safely reclaim the disk your dev tools and coding agents leave behind",
+  "websiteUrl": "https://lysosome.dev",
+  "repository": {
+    "url": "https://github.com/lysosome-dev/cli",
+    "source": "github"
+  },
+  "version": "0.0.0",
+  "packages": [
+    {
+      "registryType": "cargo",
+      "registryBaseUrl": "https://crates.io",
+      "identifier": "lysosome",
+      "version": "0.0.0",
+      "transport": { "type": "stdio" },
+      "packageArguments": [{ "type": "positional", "value": "mcp" }]
+    }
+  ]
+}

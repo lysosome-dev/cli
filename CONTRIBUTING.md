@@ -94,6 +94,9 @@ Maintainers cut releases with [cargo-dist](https://axodotdev.github.io/cargo-dis
    checks for new releases every 30 minutes. To publish right away (and to
    be safe if GitHub ever paused the schedule):
    `gh workflow run -R lysosome-dev/homebrew-tap update-formula.yml`.
+6. `publish-mcp.yml` then lists the version in the
+   [MCP Registry](https://registry.modelcontextprotocol.io) from `server.json`.
+   Nothing to bump there: the workflow fills in the version.
 
 After editing `dist-workspace.toml`, run `dist generate` to refresh
 `release.yml`, and `dist plan` to check it. For a local dry run:

@@ -1,0 +1,104 @@
+# Lists each release in the official MCP Registry
+# (https://registry.modelcontextprotocol.io) as io.github.lysosome-dev/lysosome.
+#
+# Runs after a release's "Release" workflow succeeds, so the crate is already
+# on crates.io. The registry checks that the crate's README there contains the
+# `mcp-name:` line, and that this repository's GitHub OIDC token owns the
+# io.github.lysosome-dev namespace, so no secret is needed.
+# server.json holds 0.0.0; the release's version is filled in here.
+#
+# Manual run: Actions -> "Publish to MCP Registry" -> Run workflow, with a
+# version that is on crates.io. A version already listed is skipped.
+name: Publish to MCP Registry
+
+on:
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Released version, without the v (X.Y.Z)
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  publish-mcp:
+    name: Publish server.json
+    # "Release" also runs (as a dry run) on pull requests.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      RELEASE: ${{ inputs.version || github.event.workflow_run.head_branch }}
+      PUBLISHER_VERSION: v1.8.51
+      PUBLISHER_SHA256: e7ca5bf36f4dc3f82d19c4e84e6f16fab526f979d8376d0f0e67daa157a9fa05
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Fill in the version
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=${RELEASE#v}
+          if [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+-[0-9A-Za-z.-]+$ ]]; then
+            echo "::notice::$version is a prerelease; not listing it."
+            exit 0
+          fi
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::'$RELEASE' is not a release version."
+            exit 1
+          fi
+          name=$(jq -r .name server.json)
+          if curl -fsS --max-time 30 --retry 4 --retry-all-errors \
+              "https://registry.modelcontextprotocol.io/v0/servers?search=$name&version=$version" \
+              | jq -e --arg n "$name" --arg v "$version" \
+                'any(.servers[]?; .server.name == $n and .server.version == $v)' >/dev/null; then
+            echo "::notice::$name $version is already in the registry."
+            exit 0
+          fi
+          jq --arg v "$version" '.version = $v | .packages[].version = $v' server.json > server.tmp
+          mv server.tmp server.json
+          cat server.json
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+      - name: Wait for the crate's README on crates.io
+        if: steps.version.outputs.version != ''
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          NAME: ${{ steps.version.outputs.name }}
+        run: |
+          set -euo pipefail
+          # crates.io renders the README shortly after the upload.
+          url="https://static.crates.io/readmes/lysosome/lysosome-$VERSION.html"
+          for _ in $(seq 1 20); do
+            if curl -sS --max-time 20 -o readme.html "$url" && grep -qF "mcp-name: $NAME" readme.html; then
+              exit 0
+            fi
+            sleep 15
+          done
+          echo "::error::$url doesn't contain 'mcp-name: $NAME', so the registry would refuse this version."
+          exit 1
+      - name: Publish
+        if: steps.version.outputs.version != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 4 --retry-all-errors -o mcp-publisher.tar.gz \
+            "https://github.com/modelcontextprotocol/registry/releases/download/$PUBLISHER_VERSION/mcp-publisher_linux_amd64.tar.gz"
+          echo "$PUBLISHER_SHA256  mcp-publisher.tar.gz" | sha256sum -c -
+          tar xzf mcp-publisher.tar.gz mcp-publisher
+          ./mcp-publisher validate
+          ./mcp-publisher login github-oidc
+          ./mcp-publisher publish
