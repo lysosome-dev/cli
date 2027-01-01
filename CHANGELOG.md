@@ -7,6 +7,17 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Docker volumes with sparse files no longer inflate the totals. Docker reports
+  their logical size ([moby/moby#47783](https://github.com/moby/moby/issues/47783)),
+  so volumes are now measured on disk when they can be read. Otherwise, when
+  Docker's sizes add up to more than its disk holds, the largest volumes are
+  left out of the totals with a warning, and Docker's number is kept in
+  `details.reported_bytes`. This works for Docker Desktop and for an engine
+  running on the same Linux machine
+  ([#144](https://github.com/lysosome-dev/cli/issues/144)).
+
 ## [0.8.0] - 2026-12-29
 
 ### Added

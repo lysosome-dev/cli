@@ -189,38 +189,13 @@ fn walk_checked(dir: &Path, git: GitPolicy, skip: &[PathBuf]) -> Result<u64, Str
 /// so also ask the kernel for every mount point.
 #[cfg(target_os = "linux")]
 fn mounts_inside(dir: &Path) -> Result<(), String> {
-    let Ok(info) = fs::read_to_string("/proc/self/mountinfo") else {
+    let Some(mounts) = crate::mounts::mount_points() else {
         return Err("cannot read /proc/self/mountinfo to rule out mounts inside".into());
     };
-    for line in info.lines() {
-        let Some(mp) = line.split(' ').nth(4) else {
-            continue;
-        };
-        let mp = unescape_mountinfo(mp);
-        if Path::new(&mp).starts_with(dir) {
-            return Err(format!("a filesystem is mounted inside ({mp})"));
-        }
+    if let Some(mp) = mounts.iter().find(|m| m.starts_with(dir)) {
+        return Err(format!("a filesystem is mounted inside ({})", mp.display()));
     }
     Ok(())
-}
-
-#[cfg(target_os = "linux")]
-fn unescape_mountinfo(s: &str) -> String {
-    let b = s.as_bytes();
-    let mut out = Vec::with_capacity(b.len());
-    let mut i = 0;
-    while i < b.len() {
-        if b[i] == b'\\' && i + 3 < b.len() {
-            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 4], 8) {
-                out.push(v);
-                i += 4;
-                continue;
-            }
-        }
-        out.push(b[i]);
-        i += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// macOS has no bind mounts; every mount has its own device number, which
