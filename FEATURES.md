@@ -78,7 +78,7 @@ Versions: CLI 0.8.0 (MIT, Rust, macOS and Linux). Desktop app 1.0.1 (macOS on Ap
 - shipped: "Models & images" lists local AI models, container images and simulator runtimes with last use, size, re-download size and estimated download time.
 - shipped: Live scan progress, example data on first run, shareable scan and year cards, a What's New sheet and keyboard shortcuts.
 - shipped: Signed auto-updates that ask before installing. Feedback by email. A crash log. Anonymous usage counts are opt-in and off by default.
-- shipped: A 14-day trial. A one-time license includes a year of updates and costs $19 early-bird until December 31, 2026, then $29. Keys are checked offline and need no account. Scanning, the gauge, alerts, History and Undo stay free. One-click cleanup and rules need the trial or a license. `lysosome clean` in a terminal is always free.
+- shipped: A 14-day trial. A one-time license includes a year of updates and costs $29. Keys are checked offline and need no account. Scanning, the gauge, alerts, History and Undo stay free. One-click cleanup and rules need the trial or a license. `lysosome clean` in a terminal is always free.
 
 ## Install and site
 
