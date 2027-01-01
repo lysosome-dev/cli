@@ -90,6 +90,9 @@ pub fn run(cmd: &ScanCmdArgs, global: &GlobalArgs) -> Result<String> {
             );
         }
     }
+    if let Some(msg) = crate::caches::uncounted_volumes(&run.report.findings) {
+        Reporter::warn(spinner.as_ref(), &warn, &msg);
+    }
     for m in &run.report.skipped.missing_roots {
         Reporter::warn(
             spinner.as_ref(),

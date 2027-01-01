@@ -77,6 +77,53 @@ impl Fixture {
     }
 }
 
+/// Docker reports sparse files at their logical size (moby/moby#47783).
+#[test]
+fn impossible_docker_volume_sizes_are_not_counted() {
+    use std::os::unix::fs::PermissionsExt;
+    let fx = Fixture::new();
+    let raw = fx.home().join(".docker/desktop/vms/0/data/Docker.raw");
+    std::fs::create_dir_all(raw.parent().unwrap()).unwrap();
+    std::fs::write(&raw, vec![1u8; 3_000_000]).unwrap();
+    let docker = fx.dest.join("bin/docker");
+    std::fs::write(
+        &docker,
+        r#"#!/bin/sh
+case "$1" in
+version) echo 29.2.0 ;;
+info) echo 'Docker Desktop'; echo docker-desktop; echo overlay2; echo /var/lib/docker ;;
+system) echo '{"Volumes":[{"Name":"cassandra","Links":"0","Size":"530GB"},{"Name":"pgdata","Links":"0","Size":"1MB"}]}' ;;
+*) exit 1 ;;
+esac
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&docker, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let out = fx.ok(&["caches", "--json", "--category", "containers"]);
+    let r: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let volumes = findings(&r, "docker-volume");
+    let volume = |name: &str| {
+        *volumes
+            .iter()
+            .find(|f| f["details"]["name"] == name)
+            .unwrap()
+    };
+    assert_eq!(volume("cassandra")["size_bytes"], 0);
+    assert_eq!(volume("cassandra")["status"], "REVIEW");
+    assert_eq!(
+        volume("cassandra")["details"]["reported_bytes"],
+        530_000_000_000u64
+    );
+    assert_eq!(volume("pgdata")["size_bytes"], 1_000_000);
+    assert!(r["summary"]["by_tier"]["review"].as_u64().unwrap() < 10_000_000);
+    let err = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(
+        err.contains("warning:") && err.contains("not counted: cassandra ("),
+        "{err}"
+    );
+}
+
 fn findings<'a>(r: &'a Value, kind: &str) -> Vec<&'a Value> {
     r["findings"]
         .as_array()

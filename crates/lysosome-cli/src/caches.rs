@@ -87,6 +87,9 @@ pub fn run(args: &CachesArgs, global: &GlobalArgs) -> Result<String> {
     for (id, e) in &out.errors {
         Reporter::warn(spinner.as_ref(), &warn, &format!("{id} scan failed: {e:#}"));
     }
+    if let Some(msg) = uncounted_volumes(&out.findings) {
+        Reporter::warn(spinner.as_ref(), &warn, &msg);
+    }
     if global.profile {
         eprint!("{}", render_profile(&out, elapsed, &warn));
     }
@@ -113,6 +116,24 @@ pub fn run(args: &CachesArgs, global: &GlobalArgs) -> Result<String> {
         &p,
         &shortener,
     ))
+}
+
+/// A warning naming the Docker volumes whose size can't be right.
+pub fn uncounted_volumes(findings: &[Finding]) -> Option<String> {
+    let names: Vec<String> = findings
+        .iter()
+        .filter(|f| f.kind == "docker-volume")
+        .filter_map(|f| {
+            let bytes = f.details.get("reported_bytes")?.as_u64()?;
+            Some(format!("{} ({})", name_of(f), human_bytes(bytes)))
+        })
+        .collect();
+    (!names.is_empty()).then(|| {
+        format!(
+            "Docker's sizes add up to more than its disk holds, probably because of sparse files; not counted: {}",
+            names.join(", ")
+        )
+    })
 }
 
 fn render_profile(out: &RunOutput, total: Duration, p: &Painter) -> String {
