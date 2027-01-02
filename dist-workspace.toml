@@ -12,8 +12,6 @@ cargo-dist-version = "0.33.0"
 allow-dirty = ["ci"]
 # CI backends to support
 ci = "github"
-# TEMPORARY: build in this PR to test the binary
-pr-run-mode = "upload"
 # The installers to generate for each app. `lysosome-installer.sh` is what
 # https://lysosome.dev/install.sh redirects to, so keep the shell installer.
 # The Homebrew formula (`lysosome.rb`) is uploaded as a release asset only;
