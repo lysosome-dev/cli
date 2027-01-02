@@ -6,9 +6,11 @@ on:
   push:
     branches: [main]
 
+# A newer push to a PR cancels its older run. Each push to main gets its own
+# group, so a merge never cancels the run of the one before it, running or queued.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -18,6 +20,7 @@ jobs:
   fmt:
     name: rustfmt
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -28,6 +31,7 @@ jobs:
   clippy:
     name: clippy
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -38,7 +42,13 @@ jobs:
 
   test:
     name: test (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
+    # The Mac tests run on an Intel Mac: GitHub often has no free Apple Silicon
+    # one (`macos-latest`) and cancels the job after 15 minutes. The name stays
+    # `test (macos-latest)` because the branch rules require that check. GitHub
+    # retires Intel Macs in August 2027; go back to `macos-latest` then. The
+    # release workflow still builds and runs the binary on Apple Silicon.
+    runs-on: ${{ matrix.os == 'macos-latest' && 'macos-15-intel' || matrix.os }}
+    timeout-minutes: 30
     env:
       # No debuginfo: less to build, link and cache. Panics still name their
       # file and line.
@@ -65,6 +75,7 @@ jobs:
   deny:
     name: cargo-deny
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
       # Licenses, RustSec advisories (in place of `cargo audit`), banned or
