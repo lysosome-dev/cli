@@ -48,7 +48,7 @@ jobs:
     # retires Intel Macs in August 2027; go back to `macos-latest` then. The
     # release workflow still builds and runs the binary on Apple Silicon.
     runs-on: ${{ matrix.os == 'macos-latest' && 'macos-15-intel' || matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       # No debuginfo: less to build, link and cache. Panics still name their
       # file and line.
