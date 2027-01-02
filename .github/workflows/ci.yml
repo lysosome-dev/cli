@@ -45,8 +45,8 @@ jobs:
     # The Mac tests run on an Intel Mac: GitHub often has no free Apple Silicon
     # one (`macos-latest`) and cancels the job after 15 minutes. The name stays
     # `test (macos-latest)` because the branch rules require that check. GitHub
-    # retires Intel Macs in August 2027; go back to `macos-latest` then. The
-    # release workflow still builds and runs the binary on Apple Silicon.
+    # retires Intel Macs in August 2027; go back to `macos-latest` then.
+    # Releases build on Intel Macs for the same reason (dist-workspace.toml).
     runs-on: ${{ matrix.os == 'macos-latest' && 'macos-15-intel' || matrix.os }}
     timeout-minutes: 45
     env:
