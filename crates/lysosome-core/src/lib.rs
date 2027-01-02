@@ -24,6 +24,7 @@ pub mod error;
 pub mod git;
 mod limit;
 pub mod model;
+mod mounts;
 pub mod progress;
 pub mod projects;
 pub(crate) mod rfc3339;

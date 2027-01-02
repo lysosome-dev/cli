@@ -212,6 +212,10 @@
           "description": "Bytes shared with other items and therefore not part of size_bytes.",
           "$ref": "#/$defs/bytes"
         },
+        "reported_bytes": {
+          "description": "Docker volumes only: the size Docker reports, when it can't be right (Docker's sizes add up to more than its disk holds, which sparse files cause). The real size is unknown and size_bytes is 0. Added in 0.8.1; absent otherwise.",
+          "$ref": "#/$defs/bytes"
+        },
         "unreadable_entries": {
           "description": "Entries that could not be read while sizing (size_bytes may be low).",
           "type": "integer",
