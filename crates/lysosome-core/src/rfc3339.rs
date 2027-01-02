@@ -25,7 +25,7 @@ pub(crate) fn parse(s: &str) -> Result<SystemTime, String> {
     let err = |e: jiff::Error| format!("invalid timestamp {s:?}: {e}");
     let dt: DateTime = normalized.parse().map_err(err)?;
     let ts = TimeZone::UTC.to_timestamp(dt).map_err(err)?;
-    Ok(SystemTime::from(ts))
+    SystemTime::try_from(ts).map_err(err)
 }
 
 #[cfg(test)]
